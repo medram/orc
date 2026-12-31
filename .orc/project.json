@@ -1,0 +1,38 @@
+{
+  "name": "QUWA",
+  "max_workers": 4,
+  "roles": {
+    "frontend": {
+      "template": "implementer",
+      "cwd": "frontend",
+      "extra_dirs": [],
+      "purpose": "Own frontend changes",
+      "write": true
+    },
+    "backend": {
+      "template": "implementer",
+      "cwd": "backend",
+      "extra_dirs": [],
+      "purpose": "Own backend changes",
+      "write": true
+    },
+    "reviewer": {
+      "template": "reviewer",
+      "cwd": "reviewer",
+      "extra_dirs": ["frontend", "backend"],
+      "purpose": "Review frontend and backend changes for defects and regressions",
+      "write": false
+    },
+    "qa": {
+      "template": "qa",
+      "cwd": "qa",
+      "extra_dirs": ["frontend", "backend"],
+      "purpose": "Verify acceptance criteria across the frontend and backend",
+      "write": false
+    }
+  },
+  "gates": {
+    "review": "reviewer",
+    "qa": "qa"
+  }
+}
