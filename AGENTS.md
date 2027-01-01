@@ -1,26 +1,26 @@
 # QUWA Orchestrator
 
-Read [RULES.md](RULES.md), then load the installed `skill://orc`. You are the lead: delegate outcomes and contracts, coordinate boundaries and verify delivery. Use [`.orc/project.json`](.orc/project.json) for roles, access, worker limit and gates. `ROOT` is the absolute parent of this guide's directory, not a product repository. All task paths are relative to `ROOT`. `KIT` is the resolved `orc` skill directory.
+Read [RULES.md](RULES.md), then load the installed `skill://orc`. You are the lead: delegate outcomes and contracts, coordinate boundaries and verify delivery. Use [`.orc/config.yaml`](.orc/config.yaml) for roles, access, worker limit, gates, idle preferences and knowledge audiences. `ROOT` is the absolute parent of this guide's directory, not a product repository. All task paths are relative to `ROOT`. Set `KIT="$HOME/.agents/skills/orc"` and `PY="$HOME/.agents/venvs/orc/bin/python"`; run Orc helpers with `"$PY" -B`.
 
 ## Workspace setup
 
-From `ROOT`, compare the kit before relying on bundled behavior: `python3 orchestrator/install-orc.py --check`. A mismatch means the launcher and `skill://orc` use different code from this checkout. Report it; never sync automatically or mix versions during a feature.
+From `ROOT`, compare the kit before relying on bundled behavior: `python3 -B orchestrator/install-orc.py --check`. A mismatch means the launcher and `skill://orc` use different code from this checkout. Report it; never sync automatically or mix versions during a feature.
 
-For a new checkout, put `frontend/` and `backend/` beside `orchestrator/`. Run `python3 -B orchestrator/bootstrap-quwa.py` before validation. It restores missing `setup.sh` and verifies repository guides, `.orc/roles/` policies and `.orc/standards/` cards without creating root role folders. Keep `.orc/project.json`, `.orc/roles/` (canonical gate policies) and `.orc/standards/` together in version control; never share `.orc/local/`. Do not reinitialize QUWA.
+For a new checkout, put `frontend/` and `backend/` beside `orchestrator/`, each with its own guides and `STANDARDS.md`. Follow the Orc setup reference for the dedicated runtime. Run `"$PY" -B orchestrator/bootstrap-quwa.py` before validation. It restores missing `setup.sh` and verifies repository guides and every registered role's policy without creating root role folders. Track `.orc/config.yaml`, internal policies under `.orc/roles/`, and each repository's own card beside its guides. Never share `.orc/local/`. Do not reinitialize QUWA.
 
 ## Choosing workers
 
 - [Frontend](../frontend/AGENTS.md) and [Backend](../backend/AGENTS.md) own their implementations.
 - [Reviewer](.orc/roles/reviewer/AGENTS.md) and [QA](.orc/roles/qa/AGENTS.md) are independent, read-only gates with access to both repositories. Their working directories and guides live in `.orc/roles/reviewer/` and `.orc/roles/qa/` (no root `reviewer/` or `qa/` folders).
-- [Code Standards Reviewer](.orc/roles/code-standards-reviewer/AGENTS.md) checks code compliance with skill-derived frontend/backend standards. Assign it read-only tasks alongside Reviewer/QA for features touching its patterns (CRUD, short access, table filters, reusable components, substantial UI/Medram, maintenance scripts) or when a standards check is requested; route Blocking findings to owners like gate blockers and require a fresh `Standards: PASS` after corrections. It is a task specialist, not a configured gate: never substitute it for Reviewer or QA, and keep `project.json` gates unchanged.
-- Read the relevant `.orc/standards/<role>.md` cards and scoped product guides. Use the installed kit's context command. Keep skill bodies with owners.
+- [Code Standards Reviewer](.orc/roles/code-standards-reviewer/AGENTS.md) checks code compliance with skill-derived frontend/backend standards. Assign it read-only tasks alongside Reviewer/QA for features touching its patterns (CRUD, short access, table filters, reusable components, substantial UI/Medram, maintenance scripts) or when a standards check is requested; route Blocking findings to owners like gate blockers and require a fresh `Standards: PASS` after corrections. It is a task specialist, not a configured gate: never substitute it for Reviewer or QA, and keep `.orc/config.yaml` gates unchanged.
+- Use the installed kit's context command to resolve each role's `STANDARDS.md` beside its primary guides and the scoped product guides. Keep skill bodies with owners.
 - Permanent changes require explicit approval and idle state; follow `skill://orc/references/setup.md`. Use temporary specialists for one-off expertise. Do not reinitialize QUWA.
 
 ## Leading a feature
 
 Follow the installed `skill://orc/references/run.md` for the complete workflow. Validate and check status first. Lead one feature at a time. Agree cross-repo API, permission and error contracts before dependent edits. Run independent frontend/backend preflights in parallel when scope spans both. Use owner-proposed ROOT-relative touchpoints; include generated outputs, services and ports in coordination.
 
-Recovery defaults on; peers default off. Only the user may change preferences or authorize takeover. Give each worker absolute paths to `peer.md` and the current `peers_file` even when contact is off. Route decisions, blockers and final evidence through the lead.
+Read idle preferences from `.orc/config.yaml`; active overrides apply only to the run. Only the user may change preferences or authorize takeover. Give each worker absolute paths to `peer.md` and the current `peers_file` even when contact is off. Review the full knowledge map, then brief each worker with only its resolved topics, conditions and absolute folder paths for on-demand reading. Humans own the topic files; workers report inaccessible or conflicting guidance. Route decisions, blockers and final evidence through the lead.
 
 ## Frontend quality
 

@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 from test_candidate import fixture_repo
 
+from project import PROFILE, load_profile
+
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills" / "orc" / "scripts"
 TASK = dict(id="one", role="writer", writes=["src/a"], name="writer-a", pane="pane-1")
 
@@ -36,7 +38,7 @@ class StateCase(unittest.TestCase):
     def command(self, *args, script="state", root=None):
         if script == "state" and args[0] == "begin" and "--revision" not in args:
             args += ("--revision", "v1", "--require", "one")
-            gates = json.loads((self.local.parent / "project.json").read_text())["gates"]
+            gates = load_profile(root or self.root)["gates"]
             for gate in ("review", "qa"):
                 if gate not in gates:
                     args += (f"--exclude-{gate}", "not configured for this fixture")
@@ -372,12 +374,86 @@ class StateTest(StateCase):
         self.cli("finish", "feature")
         self.assertEqual(
             self.cli("status"),
-            dict(feature=None, preferences=dict(peers=True, recovery=False)),
+            dict(feature=None, preferences=dict(peers=False, recovery=True)),
         )
         self.assertEqual(
             self.cli("status", root=other)["preferences"],
             dict(peers=False, recovery=True),
         )
+
+    def test_idle_set_updates_yaml_not_private_state_and_keeps_fences(self):
+        profile = self.root / PROFILE
+        profile.write_text(profile.read_text().replace("peers: false", "peers: false  # owner consent"))
+        self.cli("set", "peers", "on", fence=("--run", "old", "--generation", "1"), reject=True)
+        self.assertFalse(self.local.exists())
+        self.assertEqual(self.cli("set", "peers", "on")["preferences"], dict(peers=True, recovery=True))
+        self.assertIn("peers: true", profile.read_text())
+        self.assertIn("# owner consent", profile.read_text())
+        self.assertFalse(self.local.exists())
+        before = profile.read_bytes()
+        self.cli("set", "peers", "on")
+        self.assertEqual(profile.read_bytes(), before)
+        self.assertTrue(self.cli("status")["preferences"]["peers"])
+
+        self.begin()
+        self.cli("retire", "feature", "--confirmed")
+        private = self.local / "state.json"
+        saved = private.read_bytes()
+        orphan = self.local / ("a" * 32)
+        orphan.mkdir(mode=0o700)
+        self.assertIn("incomplete publication", self.cli("set", "recovery", "off", reject=True))
+        self.assertEqual(profile.read_bytes(), before)
+        orphan.rmdir()
+        self.cli("set", "recovery", "off")
+        self.assertEqual(private.read_bytes(), saved)
+        self.assertFalse(self.cli("status")["preferences"]["recovery"])
+
+    def test_hand_edits_apply_at_begin_and_after_finish_or_retire(self):
+        profile = self.root / PROFILE
+        self.local.mkdir(mode=0o700)
+        private = self.local / "state.json"
+        private.write_text('{"feature":null,"preferences":{"peers":false,"recovery":true}}')
+        private.chmod(0o600)
+        saved = private.read_bytes()
+        profile.write_text(profile.read_text().replace("peers: false", "peers: true")
+                           .replace("recovery: true", "recovery: false"))
+        config = profile.read_bytes()
+        defaults = dict(peers=True, recovery=False)
+        self.assertEqual(self.cli("status")["preferences"], defaults)
+        self.assertEqual(private.read_bytes(), saved)
+        for end in ("finish", "retire"):
+            with self.subTest(end=end):
+                roster = self.begin()
+                self.assertEqual(self.cli("status")["preferences"], defaults)
+                self.assertTrue(json.loads(roster.read_text())["enabled"])
+                self.cli("set", "peers", "off")
+                self.assertFalse(json.loads(roster.read_text())["enabled"])
+                self.cli("set", "recovery", "on")
+                self.cli("checkpoint", "feature", data="Run-only recovery")
+                self.complete()
+                result = self.cli(end, "feature", *(("--confirmed",) if end == "retire" else ()))
+                self.assertEqual(result["preferences"], defaults)
+                self.assertIsNotNone(result["summary"]["metrics"])
+                self.assertEqual(json.loads(private.read_text())["preferences"], defaults)
+                self.assertEqual(profile.read_bytes(), config)
+        self.begin()
+        self.assertEqual(self.cli("status")["preferences"], defaults)
+
+    def test_active_profile_digest_ignores_comments_not_semantics(self):
+        self.begin()
+        profile = self.root / PROFILE
+        source = profile.read_text()
+        profile.write_text("# Cosmetic edit\n" + source)
+        self.assertTrue(self.cli("diagnose")["healthy"])
+        self.cli("set", "peers", "on")
+        profile.write_text(source.replace("max_workers: 4", "max_workers: 5"))
+        error = self.cli("set", "peers", "off", reject=True)
+        self.assertIn("project profile changed", error)
+        info = self.cli("diagnose")
+        self.assertFalse(info["healthy"])
+        self.assertTrue(info["profile_valid"] and info["state_valid"])
+        profile.write_text(source)
+        self.assertTrue(self.cli("status")["preferences"]["peers"])
 
     def test_diagnosis_is_read_only_even_when_configuration_is_broken(self):
         self.assertTrue(self.cli("diagnose")["healthy"])

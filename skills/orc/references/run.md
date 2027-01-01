@@ -7,17 +7,18 @@ From the verified `orchestrator/` directory, after reading the project guide and
 ```bash
 ROOT=$(cd .. && pwd -P)
 KIT="$HOME/.agents/skills/orc"
-project() { python3 "$KIT/scripts/project.py" --root "$ROOT" "$@"; }
-state() { python3 "$KIT/scripts/state.py" --root "$ROOT" "$@"; }
+PY="$HOME/.agents/venvs/orc/bin/python"
+project() { "$PY" -B "$KIT/scripts/project.py" --root "$ROOT" "$@"; }
+state() { "$PY" -B "$KIT/scripts/state.py" --root "$ROOT" "$@"; }
 owned() { state "$@" --run "${RUN:?}" --generation "${GEN:?}"; }
-launch() { python3 "$KIT/scripts/launch.py" --root "$ROOT" "$@"; }
+launch() { "$PY" -B "$KIT/scripts/launch.py" --root "$ROOT" "$@"; }
 project validate
 state status
 ```
 
 Stop on error. Missing profile? Offer [setup](setup.md), never initialize implicitly. `feature:null` means idle. For an active run inspect `state progress`. Continue only as the current lead with the original run and generation. Never start a second feature, mix kits or refresh stale credentials from status to retry. See **Recovery** below.
 
-Only the user changes `peers` (default off) or `recovery` (default on). Use `state set peers on` or `state set recovery off` when idle, `owned set ...` while active. Preferences persist. Disabling peers hides contacts but cannot recall messages. Disabling recovery removes the graph, checkpoints, metrics and optional notes, not active reservations, delivery stages, required/done IDs, gate obligations or candidate checks. Re-enable only on request; reapprove outstanding work. No secrets, prompts, transcripts or raw logs in state or briefs.
+Only the user changes `peers` (default off) or `recovery` (default on). Idle `state set peers on` or `state set recovery off` edits the shared YAML preferences; hand edits while idle also take effect at the next `status` or `begin`. Active `owned set ...` applies only to that run. `finish` and `retire` use the run settings for their summary, then return to the YAML preferences. Do not make semantic YAML edits mid-feature. Disabling peers hides contacts but cannot recall messages. Disabling recovery removes the graph, checkpoints, metrics and optional notes, not active reservations, delivery stages, required/done IDs, gate obligations or candidate checks. Re-enable only on request; reapprove outstanding work. No secrets, prompts, transcripts or raw logs in state or briefs.
 
 **Managed Herdr guard:** before any Herdr action, including discovery and launch, load `skill://herdr` and require:
 
@@ -32,7 +33,7 @@ If false, stop. Follow `herdr --help` and relevant group help. Use only the call
 
 ## Agree the contract and approve work
 
-1. Request **one scoped context** before delegation, e.g. `project context app reviewer qa --scope app`. For several roles (or all if omitted) use `roles[name]`; its guide and skill numbers index the shared `guides` and `skills` arrays. A single role returns inline records. Read applicable guides, standards cards, `non_negotiables` and `checks` once, refreshing when sources or scope change. Recommend relevant skill paths, not bodies; owners load their own skills.
+1. Review the full `knowledge` map in `project validate`. Request **one scoped context** before delegation, e.g. `project context app reviewer qa --scope app`. For several roles (or all if omitted) use `roles[name]`; its numbers index the shared `guides`, `skills` and `knowledge` arrays. A single role returns inline records. Scope filters repository discovery, not the worker's topic audience. Read applicable guides, colocated standards cards, `non_negotiables` and `checks` once, refreshing when sources or scope change. Recommend relevant skill paths, not bodies; owners load their own skills.
 2. **Fixed contract**: outcome, user-visible behavior, acceptance cases, shared interfaces, permissions, compatibility, non-negotiables, ownership boundaries, checks and exclusions. **Owner-owned decisions**: internal structure, placement inside scope, implementation sequence and test design. Constrain internals only for contract, safety, compatibility, repository standards or a user decision; explain why. Resolve worker pushback before edits. Escalate user-visible tradeoffs.
 3. Use one check list for workers and gates, assigning responsibilities: owners execute development checks and supply evidence; Reviewer inspects compliance, correctness and coverage without operating services; QA independently exercises behavior and edge cases. Explain each excluded default and require equivalent scoped evidence. Task-specific checks supersede card defaults, never safety rules or mandatory quality gates.
 4. Use focused read-only preflight for uncertain single-owner work, parallel owner preflights for cross-repository contracts, full design and integration preflight for complex changes or substantial UI. Skip only bounded, predictable single-owner work with no contract uncertainty or write contention. Record `Preflight skipped: <reason>` in the brief and checkpoint when enabled. Reserve an appropriate component subtree if exact files are unknown.
@@ -42,7 +43,7 @@ Begin **before** planning a wave. Record every mandatory non-gate ID (`--require
 ```bash
 FEATURE=expiry-42
 started=$(state begin "$FEATURE" --lead "$HERDR_PANE_ID" --revision expiry-v1 --require expiry) || exit 1
-read -r RUN GEN < <(python3 -c 'import json,sys; s=json.load(sys.stdin); print(s["run"],s["generation"])' <<<"$started")
+read -r RUN GEN < <("$PY" -B -c 'import json,sys; s=json.load(sys.stdin); print(s["run"],s["generation"])' <<<"$started")
 ```
 
 Preserve **that** `RUN` and `GEN` across commands. Use `owned` for active operations except `status`, `progress`, `diagnose`. For user-agreed changes use `owned amend "$FEATURE" --revision expiry-v2 --reason 'New behavior' --include qa --require labels`. Requires no claims, cannot drop obligations and invalidates the freeze.
@@ -97,6 +98,7 @@ Brief each worker with:
 
 - Feature/task, role, name, pane and lead pane; absolute `$KIT/references/peer.md` and current `peers_file` paths even with peers off.
 - Root, relevant guides/rules, standards card and applicable skill paths; read scope, exclusive writes or read-only, resources.
+- Only this worker's resolved knowledge topics: names, `when` conditions and absolute folder paths. Do not send the multi-worker catalog or other roles' topics. Have the worker consult relevant topics on demand before acting and report conflicts or inaccessible guidance. Topic access is for reading, not an assignment directory or write authority; it does not provide OS isolation.
 - Objective, Fixed contract, Owner-owned decisions, required/excluded checks with reasons and responsibilities, deliverable and evidence. Include any preflight skip reason.
 - For gates: exact `manifest.id`, the full `manifest` object and scope, setup, owner task IDs, prior finding IDs for recheck and required verdict. Keep initial conclusions independent.
 
@@ -135,8 +137,8 @@ Inspect the returned HEADs and scoped index/worktree/untracked fingerprints. Giv
 Build report bodies with Python `json.dump` (substituting shell variables in Python, never unquoted heredocs) and pass them on stdin:
 
 ```bash
-CANDIDATE=$(python3 -c 'import json; print(json.load(open("/tmp/orc-freeze.json"))["manifest"]["id"])')
-python3 - "$CANDIDATE" "$REVIEW_PANE" "$REVIEW_SESSION" > /tmp/orc-report-review1.json <<'PY'
+CANDIDATE=$("$PY" -B -c 'import json; print(json.load(open("/tmp/orc-freeze.json"))["manifest"]["id"])')
+"$PY" -B - "$CANDIDATE" "$REVIEW_PANE" "$REVIEW_SESSION" > /tmp/orc-report-review1.json <<'PY'
 import json, sys
 candidate, pane, session = sys.argv[1:4]
 json.dump({"role":"reviewer","name":"reviewer","pane":pane,"session":session,"candidate":candidate,
@@ -157,7 +159,7 @@ With recovery enabled, optionally add `--route direct`, `--route lead` or `--rou
 
 `progress` and the closing summary include `metrics`: elapsed wall time, summed first-dispatch-to-close worker time (overlaps count), retries and routes. `correction_rate` is accepted linked fixes / accepted work; `reuse_rate` counts repeated session identities / closed assignments with known sessions. Unknown denominators are null. Token counts come only from indexed OMP requests matching the exact live session file and closed time window in `~/.omp/stats.db`; no transcript reads. Report `indexed_assignments` vs `assignments`. Missing or stale coverage is not zero usage. Lead work, unindexed requests and separate child sessions are not included. Recovery off erases metrics; re-enabling starts partial coverage.
 
-Run `owned finish "$FEATURE"` **without a payload** only after checking evidence. It verifies obligations, blockers, latest assigned passes and the current snapshot. Capture the returned one-time `summary`. Report scope, actual checks, exclusions, unresolved risks and measurement coverage. `finish` itself never retains history; preferences persist.
+Run `owned finish "$FEATURE"` **without a payload** only after checking evidence. It verifies obligations, blockers, latest assigned passes and the current snapshot. Capture the returned one-time `summary`. Report scope, actual checks, exclusions, unresolved risks and measurement coverage. `finish` itself never retains history.
 
 ### Optional run history
 
@@ -165,9 +167,9 @@ Save a run only when explicitly requested. If saving, capture `finish` output in
 
 ```bash
 if finished=$(owned finish "$FEATURE"); then
-  printf '%s\n' "$finished" | python3 -B "$KIT/scripts/history.py" --root "$ROOT" save
+  printf '%s\n' "$finished" | "$PY" -B "$KIT/scripts/history.py" --root "$ROOT" save
 fi
-python3 -B "$KIT/scripts/history.py" --root "$ROOT" list
+"$PY" -B "$KIT/scripts/history.py" --root "$ROOT" list
 ```
 
 If saving fails, retry `save` with the captured output, not `finish`. `save` accepts only successful `finish` output with metrics, not `progress`, retired runs or runs without recovery metrics. It keeps aggregate durations, retries, corrections, session reuse and indexed token counts with coverage. Partial metrics remain marked, and unknown coverage stays `null`.

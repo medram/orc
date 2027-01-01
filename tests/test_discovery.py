@@ -40,12 +40,28 @@ class DiscoveryTests(StateCase):
         with patch.dict(os.environ, self.context), patch.object(launch, "herdr", self.transport):
             return launch.discover(self.root, project.load_profile(self.root), "w1", "writer", None, [])
 
+    def add_topics(self):
+        profile = self.root / project.PROFILE
+        topics = self.root / project.KNOWLEDGE
+        for name in ("common", "unlisted"):
+            (topics / name).mkdir()
+        profile.write_text(profile.read_text().replace(
+            "knowledge: {}\n", "knowledge:\n  common:\n    roles: all\n    when: Shared context\n", 1
+        ))
+        return topics
+
     def test_only_compatible_same_run_sessions_are_candidates(self):
-        self.begin()
+        topics = self.add_topics()
+        self.argv += ["--add-dir", str(topics / "common")]
+        roster = self.begin()
+        self.cli("set", "peers", "on")
         task = dict(TASK, writes=[], session=self.path)
         self.approve(task)
         self.cli("claim", "feature", data=[task])
         self.assertIn("already claimed", self.discover()["workers"][0]["reasons"])
+        self.assertEqual(json.loads(roster.read_text())["members"],
+                         [{k: task[k] for k in ("id", "role", "name", "pane")}])
+        self.assertEqual(self.cli("status")["active"], [task])
         self.handoff(task["id"])
         self.rows += [dict(self.worker, workspace_id="w2", name="writer"),
                       dict(self.worker, workspace_id="w2", name="writer-2")]
@@ -65,8 +81,11 @@ class DiscoveryTests(StateCase):
                 self.assertNotIn("claim", row)
                 self.assertTrue(row["reasons"])
         self.rows = [self.worker]
-        self.argv += ["--add-dir", str(self.root)]
-        self.assertIn("directories", self.discover()["workers"][0]["reasons"][0])
+        correct = self.argv.copy()
+        for argv in (correct[:3], correct + ["--add-dir", str(topics / "unlisted")],
+                     correct[:3] + [f"--add-dir={topics}"]):
+            self.argv = argv
+            self.assertIn("directories", self.discover()["workers"][0]["reasons"][0])
         self.argv = ["omp"]
         self.cli("finish", "feature")
         self.assertFalse(self.discover()["workers"][0]["eligible"])
@@ -75,6 +94,7 @@ class DiscoveryTests(StateCase):
             self.discover()
 
     def test_launch_compares_live_session_and_never_retries_or_resets(self):
+        topics = self.add_topics()
         requested = []
         def start(command):
             if command[:2] == ["tab", "create"]:
@@ -84,6 +104,9 @@ class DiscoveryTests(StateCase):
                 requested.append(value)
                 if len(requested) == 1:
                     self.worker["agent_session"]["value"] = f"/data/now_{value}.jsonl"
+                args = command[command.index("--") + 1:]
+                self.assertEqual(args[2:], ["--add-dir", str(topics / "common")])
+                self.argv = ["omp", *args]
                 return {"agent": self.worker}
             return self.transport(command)
 

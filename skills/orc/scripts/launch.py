@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 from uuid import UUID, uuid4
 
-from project import agent_name, load_profile, pane_id, within, worker_scope
+from project import agent_name, knowledge_for, load_profile, pane_id, within, worker_scope
 from storage import load_state, workspace_lock
 
 
@@ -19,6 +19,15 @@ def caller_workspace() -> str:
         if not os.getenv(key, "").strip():
             raise ValueError(f"Missing Herdr caller context: {key}")
     return os.environ["HERDR_WORKSPACE_ID"]
+
+
+def _launch_scope(root, profile, role, cwd, extra):
+    scope = worker_scope(root, profile, role, cwd, extra)
+    for topic in knowledge_for(root, profile, role):
+        directory = root / topic["path"]
+        if not any(directory.is_relative_to(path) for path in scope):
+            scope.append(directory)
+    return scope
 
 
 def prepare(
@@ -44,7 +53,7 @@ def prepare(
             profile["name"],
         ], []
 
-    workdir, *extras = worker_scope(root, profile, role, cwd, extra)
+    workdir, *extras = _launch_scope(root, profile, role, cwd, extra)
     create = [
         "tab",
         "create",
@@ -164,7 +173,7 @@ def discover(root, profile, workspace, role, cwd, extra):
     """Suggest, never reset, prompt or acquire. Claim is still authoritative."""
     from state import validate_profile, validate_state
 
-    scope = worker_scope(root, profile, role, cwd, extra)
+    scope = _launch_scope(root, profile, role, cwd, extra)
     caller = herdr(["pane", "current", "--current"])["pane"]
     if (caller["workspace_id"], caller["tab_id"], caller["pane_id"]) != (
             workspace, os.environ["HERDR_TAB_ID"], os.environ["HERDR_PANE_ID"]):

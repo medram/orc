@@ -3,7 +3,7 @@
 import re
 from pathlib import Path
 
-from project import agent_name, pane_id, within, worker_scope
+from project import KNOWLEDGE, agent_name, pane_id, within, worker_scope
 
 
 def slug(value):
@@ -18,6 +18,7 @@ def select_wave(
     root: Path, profile: dict, active: list[dict], done: list[str], pending: list[dict]
 ) -> dict:
     root = root.resolve()
+    knowledge = root / KNOWLEDGE
 
     def strings(task, key):
         values = task.get(key, [])
@@ -74,6 +75,8 @@ def select_wave(
                 raise ValueError(f"{key}: {role} is read-only")
             if any(not any(p.is_relative_to(d) for d in scope) for p in claims):
                 raise ValueError(f"{key}: write outside {role} scope")
+            if any(p.is_relative_to(knowledge) or knowledge.is_relative_to(p) for p in claims):
+                raise ValueError(f"{key}: write claim overlaps human-owned knowledge")
             exclusive = set(strings(task, "resources"))
             needs = [slug(item) for item in strings(task, "needs")]
             revision = task.get("candidate") if gate else None

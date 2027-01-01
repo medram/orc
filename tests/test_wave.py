@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "skills" / "orc" / "scripts")
 )
+from project import CONFIG, KNOWLEDGE
 from wave import select_wave
 
 
@@ -163,6 +164,29 @@ class WaveTests(unittest.TestCase):
                 self.plan(task("invalid", **fields))
         boundary = task("ok", purpose="a" * 500, session="a" * 200)
         self.assertEqual(self.plan(boundary)["ready"], [boundary])
+
+    def test_knowledge_is_not_write_scope_even_under_workspace_root(self):
+        topic = KNOWLEDGE / "common"
+        (self.root / topic).mkdir(parents=True)
+        (self.root / "shared/alias").symlink_to(self.root / topic)
+        self.profile["knowledge"] = {"common": {"when": "Useful", "roles": "all"}}
+        with self.assertRaisesRegex(ValueError, "write outside app scope"):
+            self.plan(task("outside", writes=[str(topic)]))
+        self.profile["roles"]["app"]["cwd"] = "."
+        permanent = task("permanent", writes=["shared/pkg"])
+        temporary = task("temporary", "specialist-research", cwd=".", purpose="Research",
+                         extra_dirs=["shared"], writes=["shared/other"])
+        review = task("audit", "audit", candidate="one")
+        self.assertEqual(self.plan(permanent, temporary, review)["ready"], [permanent, temporary])
+        self.assertIn("stable candidate", self.plan(permanent, temporary, review)["waiting"]["audit"])
+        for work in (permanent, temporary):
+            for path in (".", "orchestrator", CONFIG, KNOWLEDGE, topic, topic / "file", "shared/alias/file"):
+                illegal = {**work, "writes": [str(path)]}
+                with self.subTest(role=work["role"], path=path):
+                    with self.assertRaisesRegex(ValueError, "overlaps human-owned knowledge"):
+                        self.plan(illegal)
+                    with self.assertRaisesRegex(ValueError, "overlaps human-owned knowledge"):
+                        self.plan(active=[illegal])
 
     def test_rejects_unsafe_or_unauthorized_claims(self):
         (self.root / "app/link").symlink_to(self.root / "private")

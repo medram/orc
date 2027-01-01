@@ -1,6 +1,6 @@
 # Role standards: qa
 
-Human-owned standards card for the QA gate. QA is independent and read-only on product files, verifying acceptance criteria, Fixed contract, integration and visual behavior against verified disposable local targets on the handed-over frozen candidate. QA checks behavior — code-style conventions belong to Reviewer — but uses the repository skills below to derive concrete behavioral expectations for changed patterns. Also read QA's `AGENTS.md` (`qa/AGENTS.md` at root, canonical copy at `orchestrator/.orc/roles/qa/AGENTS.md`).
+Human-owned standards card for the QA gate. QA is independent and read-only on product files, verifying acceptance criteria, Fixed contract, integration and visual behavior against verified disposable local targets on the handed-over frozen candidate. QA checks behavior — code-style conventions belong to Reviewer — but uses the repository skills below to derive concrete behavioral expectations for changed patterns. Also read QA's sibling [AGENTS.md](AGENTS.md).
 
 ## Skill roots
 

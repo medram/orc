@@ -10,6 +10,7 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "skills" / "orc" / "scripts")
 )
 import launch
+from project import KNOWLEDGE
 from wave import select_wave
 
 
@@ -23,6 +24,7 @@ class LaunchTests(unittest.TestCase):
         self.profile = {
             "name": "Example Project",
             "max_workers": 2,
+            "knowledge": {},
             "roles": {
                 "review": {"cwd": "review desk", "extra_dirs": ["client app", "api"]},
                 "client": {"cwd": "client app", "extra_dirs": []},
@@ -106,6 +108,25 @@ class LaunchTests(unittest.TestCase):
         _, client = self.prepare("client", "client")
         self.assertNotIn("--add-dir", launch.start_command("client", "w3:p8", client, str(uuid4())))
 
+    def test_knowledge_add_dirs_are_audience_scoped_and_not_duplicated(self):
+        self.profile["knowledge"] = dict(
+            common=dict(roles="all", when="Vocabulary"),
+            review_only=dict(roles=["review"], when="Assess a diff"),
+        )
+        for name in ("common", "review_only", "not-listed"):
+            (self.root / KNOWLEDGE / name).mkdir(parents=True)
+        common, review_only = (str(self.root / KNOWLEDGE / name) for name in ("common", "review_only"))
+        _, extras = self.prepare("audit", "review")
+        args = launch.start_command("audit", "w3:p8", extras, str(uuid4()))
+        self.assertEqual(args[10:], [
+            "--add-dir", str(self.root / "client app"), "--add-dir", str(self.root / "api"),
+            "--add-dir", common, "--add-dir", review_only,
+        ])
+        self.assertEqual(self.prepare("client", "client")[1], [common])
+        self.assertEqual(self.prepare("temp", "specialist-research", "api")[1], [common])
+        self.assertEqual(self.prepare("temp", "specialist-research", ".")[1], [])
+        self.assertEqual(self.prepare("lead")[1], [])
+
     def test_temporary_access_is_explicit(self):
         create, extras = self.prepare(
             "specialist-data-2", "specialist-data", "api", ["client app"]
@@ -132,6 +153,8 @@ class LaunchTests(unittest.TestCase):
         (self.root / "file").touch()
         (self.root / "alias").symlink_to(self.root / "api")
         (self.root / "orchestrator/.orc/local").mkdir(parents=True)
+        (self.root / KNOWLEDGE / "common").mkdir(parents=True)
+        (self.root / "topic-alias").symlink_to(KNOWLEDGE / "common")
         for role, cwd, extra in (
             ("specialist-", "api", []),
             ("specialist-9" + "x" * 21, "api", []),
@@ -141,6 +164,8 @@ class LaunchTests(unittest.TestCase):
             ("specialist-3d", "file", []),
             ("specialist-3d", "api", ["alias"]),
             ("specialist-3d", "api", ["orchestrator/.orc/local"]),
+            ("specialist-3d", "api", ["topic-alias"]),
+            ("specialist-3d", (KNOWLEDGE / "common").as_posix(), []),
             ("specialist-3d", "../", []),
             ("client", "api", []),
             ("client", None, ["api"]),

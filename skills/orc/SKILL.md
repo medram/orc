@@ -14,6 +14,6 @@ Read only the relevant workflow (e.g. `skill://orc/references/run.md`):
 
 Use scoped role context. The lead owns the Fixed contract; workers own internal design.
 
-Use Python 3.10+ and the installed directory `KIT="$HOME/.agents/skills/orc"`. `ROOT` is the verified absolute project workspace containing `orchestrator/`, **not** the lead's cwd. For an existing project derive it from the resolved lead guide's directory and read that guide and `RULES.md` first. All project paths in profiles and tasks are relative to `ROOT`.
+Use the dedicated Python 3.10+ runtime `PY="$HOME/.agents/venvs/orc/bin/python"` and installed directory `KIT="$HOME/.agents/skills/orc"`. Run helpers with `"$PY" -B`, without activation or automatic installs. `ROOT` is the verified absolute project workspace containing `orchestrator/`, **not** the lead's cwd. For an existing project derive it from the resolved lead guide's directory and read that guide and `RULES.md` first. All project paths in profiles and tasks are relative to `ROOT`.
 
 Look up facts with available tools. For unresolved **decisions**, use `ask` with recommendations (ask directly if unavailable); for interdependent choices use `skill://grilling` in rounds. Keep agent contact exclusively on managed Herdr. Follow project-specific checks and safeguards; never overwrite unrelated work or assume approval for worktrees, merge, push or deployment.

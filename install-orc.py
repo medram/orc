@@ -4,6 +4,8 @@
 import argparse
 from hashlib import sha256
 from pathlib import Path
+from shutil import copyfile
+import stat
 import sys
 from tempfile import TemporaryDirectory, mkdtemp
 
@@ -58,54 +60,82 @@ def materialize(directory, files):
             target.chmod(0o644 | executable)
 
 
+def _idle_profile(root):
+    from project import load_profile
+    from storage import require_idle
+
+    require_idle(root)
+    return load_profile(root)
+
+
+def _copy_topic(source, target):
+    target.mkdir()
+    for path in source.iterdir():
+        if path.name.startswith("."):
+            continue
+        mode = path.lstat().st_mode
+        out = target / path.name
+        if stat.S_ISDIR(mode):
+            _copy_topic(path, out)
+        elif stat.S_ISREG(mode):
+            copyfile(path, out, follow_symlinks=False)
+            if out.is_symlink():
+                raise ValueError(f"redirected knowledge entry: {path}")
+        else:
+            raise ValueError(f"expected a regular knowledge file or directory: {path}")
+
+
 def package(root, destination, files):
     """Export only the shareable contract, not adopted repos or private run state."""
-    from project import CONFIG, STANDARDS, _destination, load_profile
-    from storage import require_idle, workspace_lock
+    from project import CONFIG, KNOWLEDGE, PROFILE, _destination, knowledge_for, role_guides, standards_path
+    from storage import workspace_lock
 
     dest = destination.absolute()
     if dest.exists() or dest.is_symlink() or dest.resolve() != dest or not dest.parent.is_dir():
         raise ValueError("package requires a new, unredirected path under an existing directory")
     with workspace_lock(root), TemporaryDirectory(dir=dest.parent) as temp:
-        require_idle(root)
-        profile = load_profile(root)
+        profile = _idle_profile(root)
+        launcher = _destination(root, "setup.sh")
+        script = files[Path("assets/setup.sh")][0]
+        if not launcher.is_file() or launcher.read_bytes() != script:
+            raise ValueError("missing or custom launcher: reconcile setup.sh before packaging")
         stage = Path(temp) / "workspace"
         lead = stage / "orchestrator"
         materialize(lead / "skills/orc", files)
-        (lead / "install-orc.py").write_bytes(Path(__file__).read_bytes())
+        copyfile(__file__, lead / "install-orc.py")
         (lead / "install-orc.py").chmod(0o755)
-        paths = [Path("orchestrator/AGENTS.md"), Path("orchestrator/RULES.md"), CONFIG / "project.json"]
-        bootstrap = Path("orchestrator/bootstrap-quwa.py")
-        if (root / bootstrap).exists():
+        paths = [_destination(root, relative) for relative in
+                 ("orchestrator/AGENTS.md", "orchestrator/RULES.md", PROFILE, CONFIG / ".gitignore")]
+        bootstrap = _destination(root, "orchestrator/bootstrap-quwa.py")
+        if bootstrap.exists():
             paths.append(bootstrap)
-        for role in profile["roles"]:
-            paths.append(STANDARDS / f"{role}.md")
-            policy = CONFIG / "roles" / role
-            if (root / policy).exists():
-                paths.extend((policy / "AGENTS.md", policy / "RULES.md"))
-        for relative in paths:
-            source = _destination(root, relative)
+        policies = root / CONFIG / "roles"
+        for spec in profile["roles"].values():
+            if (root / spec["cwd"]).is_relative_to(policies):
+                card = standards_path(root, spec)
+                paths.extend([*role_guides(root, card.parent), card])
+        for source in paths:
             if not source.is_file():
-                raise ValueError(f"missing project policy: {relative}")
-            target = stage / relative
+                raise ValueError(f"missing project policy: {source}")
+            target = stage / source.relative_to(root)
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(source.read_bytes())
-        (stage / CONFIG / ".gitignore").write_text("/local/\n")
-        launcher = _destination(root, "setup.sh")
-        script = files[Path("assets/setup.sh")][0]
-        if launcher.read_bytes() != script:
-            raise ValueError("custom launcher: reconcile setup.sh before packaging")
+            copyfile(source, target)
+        (stage / KNOWLEDGE).mkdir()
+        for topic in knowledge_for(root, profile, None):
+            _copy_topic(root / topic["path"], stage / topic["path"])
         (stage / "setup.sh").write_bytes(script)
         (stage / "setup.sh").chmod(0o755)
+        if dest.exists() or dest.is_symlink():
+            raise ValueError(f"package destination appeared during export: {dest}")
         stage.rename(dest)
     print(f"Packaged: {dest} ({fingerprint(files)})")
 
 
 def upgrade(root, target, stage, installed):
-    from storage import private, require_idle, workspace_lock
+    from storage import private, workspace_lock
 
     with workspace_lock(root), workspace_lock(target.parent):
-        require_idle(root)
+        _idle_profile(root)
         if target.is_symlink() or inventory(target) != installed:
             raise ValueError("installation changed during upgrade; compare again")
         backups = target.parent.parent / "backups"
@@ -131,9 +161,6 @@ def install(*, check=False, update=None, export=None, root=None):
     if update is not None or export:
         sys.path.insert(0, str(SOURCE / "scripts"))
         root = (root or HERE.parent).resolve(strict=True)
-        registry = root / "orchestrator/.orc/project.json"
-        if registry.resolve() != registry or not registry.is_file():
-            raise ValueError("provide an initialized workspace with --root")
     if export:
         return package(root, export, files)
     if update is not None and update != version:
@@ -152,6 +179,11 @@ def install(*, check=False, update=None, export=None, root=None):
     if target.is_dir():
         installed = inventory(target)
         if installed == files:
+            if update is not None:
+                from storage import workspace_lock
+
+                with workspace_lock(root):
+                    _idle_profile(root)
             status = "In sync" if check else "Already installed"
             print(f"{status}: {target} ({version})")
             return

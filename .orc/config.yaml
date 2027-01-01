@@ -1,0 +1,56 @@
+name: QUWA
+max_workers: 4
+preferences:
+  peers: false
+  recovery: true
+roles:
+  frontend:
+    template: implementer
+    cwd: frontend
+    extra_dirs: []
+    purpose: Own frontend changes
+    write: true
+  backend:
+    template: implementer
+    cwd: backend
+    extra_dirs: []
+    purpose: Own backend changes
+    write: true
+  reviewer:
+    template: reviewer
+    cwd: orchestrator/.orc/roles/reviewer
+    extra_dirs:
+      - frontend
+      - backend
+    purpose: Review frontend and backend changes for defects and regressions
+    write: false
+  qa:
+    template: qa
+    cwd: orchestrator/.orc/roles/qa
+    extra_dirs:
+      - frontend
+      - backend
+    purpose: Verify acceptance criteria across the frontend and backend
+    write: false
+  code-standards-reviewer:
+    template: specialist
+    purpose: Review frontend and backend code for compliance with repository 
+      standards and skills
+    write: false
+    cwd: orchestrator/.orc/roles/code-standards-reviewer
+    extra_dirs:
+      - frontend
+      - backend
+gates:
+  review: reviewer
+  qa: qa
+knowledge: {}
+# To share topics, create the matching directories under .orc/knowledge/
+# and replace knowledge: {} above. Use registered role IDs in lists.
+# knowledge:
+#   common:
+#     roles: all
+#     when: Project vocabulary and shared workflows
+#   publishing:
+#     roles: [editor, fact-checker]
+#     when: Preparing material for publication

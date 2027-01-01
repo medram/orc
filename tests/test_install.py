@@ -24,7 +24,7 @@ class InstallTests(unittest.TestCase):
 
     def install(self, *args, conflict=False):
         result = subprocess.run(
-            [sys.executable, "-I", self.script, *args],
+            [sys.executable, "-IB", self.script, *args],
             cwd=self.home,
             env={**os.environ, "HOME": str(self.home)},
             capture_output=True,
@@ -112,6 +112,12 @@ class InstallTests(unittest.TestCase):
         self.assertIn("active feature", self.install(*args, conflict=True).stderr)
         self.assertEqual(local.read_text(), "keep local changes")
         state.unlink()
+        config = root / "orchestrator/.orc/config.yaml"
+        saved = config.read_bytes()
+        config.write_bytes(saved + b"invalid-key: true\n")
+        self.assertIn("unknown keys", self.install(*args, conflict=True).stderr)
+        self.assertEqual((self.target / "SKILL.md").read_text(), "operator-edited")
+        config.write_bytes(saved)
         result = self.install(*args)
         backup = Path(result.stdout.splitlines()[0].removeprefix("Backup: "))
         self.assertEqual((backup / "local").read_text(), "keep local changes")

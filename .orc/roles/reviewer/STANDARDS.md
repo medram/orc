@@ -1,6 +1,6 @@
 # Role standards: reviewer
 
-Human-owned standards card for the Reviewer gate. Reviewer is independent and read-only across `frontend` and `backend`; judge candidates against the Fixed contract, acceptance criteria and repository standards/skills — never the lead's preferred internal design, and never pre-existing untouched code solely for legacy style. Also read Reviewer's `AGENTS.md` (`reviewer/AGENTS.md` at root, canonical copy at `orchestrator/.orc/roles/reviewer/AGENTS.md`) for procedure, precedence and verdict rules.
+Human-owned standards card for the Reviewer gate. Reviewer is independent and read-only across `frontend` and `backend`; judge candidates against the Fixed contract, acceptance criteria and repository standards/skills — never the lead's preferred internal design, and never pre-existing untouched code solely for legacy style. Also read Reviewer's sibling [AGENTS.md](AGENTS.md) for procedure, precedence and verdict rules.
 
 ## Skill roots
 

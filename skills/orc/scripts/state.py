@@ -13,7 +13,7 @@ import metrics
 import recovery
 from acceptance import IDENTITY, gate_for, text
 from candidate import Drift, digest, verify
-from project import GATES, agent_name, load_profile, pane_id
+from project import GATES, agent_name, load_profile, pane_id, set_preference
 from storage import atomic, load_state, orphan_runs, private, read_private, unique_keys, workspace_lock
 from wave import select_wave, slug
 
@@ -283,7 +283,7 @@ def update(args, profile, state, data):
             acceptance.finish(args.root, state)
         summary = recovery.summary(args.root, profile, state, "completed" if cmd == "finish" else "retired")
         state.clear()
-        state.update(preferences=prefs, feature=None)
+        state.update(preferences=dict(profile["preferences"]), feature=None)
         return dict(state, summary=summary)
 
 
@@ -295,6 +295,8 @@ def execute(args, data):
         validate_state(state)
         profile = load_profile(args.root)
         validate_profile(args.root, profile, state)
+        if state["feature"] is None:
+            state["preferences"] = dict(profile["preferences"])
         if args.command not in ("status", "progress"):
             check_lead(args, state)
         previous = roster_path(local, state)
@@ -314,6 +316,10 @@ def execute(args, data):
             raise ValueError("incomplete publication or cleanup; stop dispatch, diagnose and repair")
         elif args.command == "progress":
             return recovery.summary(args.root, profile, state)
+        elif args.command == "set" and state["feature"] is None:
+            enabled = args.value == "on"
+            set_preference(args.root, profile, args.key, enabled)
+            state["preferences"][args.key] = enabled
         elif args.command != "status":
             try:
                 result = update(args, profile, state, data)
