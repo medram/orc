@@ -1,4 +1,4 @@
-"""Restore missing QUWA workspace files from the orchestrator checkout."""
+"""Restore missing QUWA launcher and verify role policies and standards cards."""
 
 from pathlib import Path
 import sys
@@ -21,11 +21,13 @@ def bootstrap():
         if not card.is_file():
             raise ValueError(f"missing standards card: {card}")
 
-    files = {Path("setup.sh"): (ASSETS / "setup.sh", 0o755)}
     for role in ("reviewer", "qa"):
         for guide in ("AGENTS.md", "RULES.md"):
-            path = Path(role) / guide
-            files[path] = (root / CONFIG / "roles" / path, 0o644)
+            policy = _destination(root, Path(CONFIG) / "roles" / role / guide)
+            if not policy.is_file():
+                raise ValueError(f"missing role policy: {policy}")
+
+    files = {Path("setup.sh"): (ASSETS / "setup.sh", 0o755)}
 
     # Check the complete set before publishing even one file. Never merge policies.
     missing = []

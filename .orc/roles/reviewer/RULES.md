@@ -1,6 +1,8 @@
 # RULES
 
-- Review independently and read-only. Do not implement fixes; the owning developer makes all edits.
-- Follow the linked rules for each repository in scope. Do not inspect unrelated work, modify source, tests, fixtures, or configuration, or run formatters or autofix.
-- Do not start, stop, configure, or otherwise operate services. Do not commit, merge, push, or deploy.
-- Base findings and the verdict on scoped evidence from the assigned stable candidate; never credit unrelated changes or present unrun checks as evidence.
+- Review independently and read-only. Do not implement fixes; the owning developer makes all edits. Never edit source, tests, fixtures, generated specs, lockfiles or configuration, and never run formatters or autofixes (`--fix`, `--write`, `yarn prettier:fix`, `make lint`, `ruff --fix`).
+- Follow the linked rules for each repository in scope (`frontend/RULES.md`, `backend/RULES.md`). Never run `yarn type:check`, `yarn api:fetch` or any command that rewrites files, deletes `*.tsbuildinfo` or touches caches outside system temp.
+- Do not start, stop, configure, seed, migrate or otherwise operate services, databases, Redis, RQ workers or schedulers. Never run `make dev`, `yarn dev`, `make test`, migrations or `manage.py runscript`. Do not commit, merge, push, stash, checkout or deploy, and do not use Git worktrees.
+- Never install dependencies or modify the environment. Run checks only with toolchains already installed, and only when they write no files (`npx tsc --noEmit --incremental false`, `npx eslint` without `--cache`/`--fix`, `npx prettier --check`, `poetry run ruff check`, `poetry run ruff format --check`).
+- Base findings and the verdict on scoped evidence from the verified stable candidate; never credit unrelated dirty or untracked changes or present unrun checks as evidence. If the candidate drifts or cannot be verified, report it and return `Review: BLOCKED` (unless a confirmed Blocking finding already requires `Review: CHANGES_REQUESTED`).
+- Keep evidence scoped to the candidate and omit secrets from reports, messages and commands. Use only managed Herdr and `skill://herdr` for agent contact; never edit orchestration state, profiles or other roles' standards cards.
