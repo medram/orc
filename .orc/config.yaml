@@ -44,6 +44,7 @@ roles:
 gates:
   review: reviewer
   qa: qa
+  standards: code-standards-reviewer
 knowledge: {}
 # To share topics, create the matching directories under .orc/knowledge/
 # and replace knowledge: {} above. Use registered role IDs in lists.

@@ -69,7 +69,9 @@ def select_wave(
                     ):
                         raise ValueError(f"{key}: invalid {field} (max {limit} characters)")
 
-            gate = spec is not None and spec["template"] in ("reviewer", "qa")
+            gate = spec is not None and (
+                spec["template"] in ("reviewer", "qa") or role in profile["gates"].values()
+            )
             claims = [within(root, p, task=True) for p in strings(task, "writes")]
             if claims and spec is not None and (gate or not spec["write"]):
                 raise ValueError(f"{key}: {role} is read-only")

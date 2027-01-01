@@ -3,7 +3,7 @@
 from graphlib import CycleError, TopologicalSorter
 
 import metrics
-from acceptance import IDENTITY, VERDICTS, gate_for, text
+from acceptance import IDENTITY, gate_for, text, verdicts
 from candidate import Drift, verify
 from project import agent_name, pane_id
 from wave import select_wave, slug
@@ -298,7 +298,7 @@ def summary(root, profile, state, outcome="active"):
         elif "verdict" not in row:
             status = "abandoned"
         else:
-            status = ("passed", "failed", "blocked")[VERDICTS[gate].index(row["verdict"])]
+            status = ("passed", "failed", "blocked")[verdicts(gate).index(row["verdict"])]
         gates[gate] = dict(row, role=role, status=status)
     blockers = {k: t["stage"] for k, t in active.items() if t["stage"] in ("uncertain", "blocked", "stopped")}
     if drifted:

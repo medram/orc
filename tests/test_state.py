@@ -687,3 +687,99 @@ class AcceptanceTests(GateCase):
         self.assertNotEqual(self.freeze(), candidate)
         self.assertEqual(self.cli("status")["contract"]["gates"], {"review": "audit", "qa": "verify"})
         self.cli("finish", "feature", reject=True)
+
+
+class CustomGateTests(GateCase):
+    def setUp(self):
+        super().setUp()
+        self.project("add", "style", "--template", "specialist", "--purpose", "Check style",
+                     "--extra", "src")
+        self.project("gates", "--set", "standards=style")
+
+    def test_custom_gate_applies_by_default_and_gates_finish_on_its_own_verdicts(self):
+        candidate = self.prepare()
+        status = self.cli("status")
+        self.assertEqual(status["contract"]["gates"],
+                         {"review": "audit", "qa": "verify", "standards": "style"})
+        self.assertEqual(status["contract"]["excluded"], {})
+        self.assertEqual(set(status["attempts"]), {"review", "qa", "standards"})
+        self.assertEqual(status["attempts"]["standards"], [])
+        self.assertEqual(self.cli("progress")["gates"]["standards"]["status"], "pending")
+        self.assertTrue(self.cli("diagnose")["healthy"])
+        style = self.gate("style", candidate)
+        audit = self.gate("audit", candidate)
+        qa = self.gate("verify", candidate)
+
+        self.cli("claim", "feature", data=[dict(style, candidate="invented")], reject=True)
+        without_candidate = {k: v for k, v in style.items() if k != "candidate"}
+        self.cli("claim", "feature", data=[without_candidate], reject=True)
+        self.assign_gates(audit, qa, style)
+        self.cli("finish", "feature", reject=True)
+
+        self.report(audit, "Review: PASS")
+        self.report(qa, "QA: PASS")
+        for verdict in ("Standards: FAIL", "Review: PASS", "QA: PASS", "PASS"):
+            self.report(style, verdict, reject=True)
+        self.report(style, "Standards: CHANGES_REQUESTED", reject=True)
+
+        finding = dict(id="naming", owner="one", summary="Naming rule mismatch", blocking=True)
+        failed = self.report(style, "Standards: CHANGES_REQUESTED", findings=[finding])
+        self.assertEqual(failed["attempts"]["standards"][-1]["verdict"], "Standards: CHANGES_REQUESTED")
+        self.assertEqual(failed["findings"]["naming"]["gate"], "standards")
+        self.assertNotIn(style["id"], failed["done"])
+        progress = self.cli("progress")
+        self.assertEqual(progress["gates"]["standards"]["status"], "failed")
+        self.assertEqual(progress["blockers"][style["id"]], "failed")
+        self.assertIn("naming", progress["open_issues"])
+        self.assertIn("unresolved blocking findings", self.cli("finish", "feature", reject=True))
+
+        fix = dict(TASK, id="fix", fixes=["naming"])
+        self.approve(fix)
+        self.cli("claim", "feature", data=[fix])
+        self.cli("release", "feature", "fix")
+        self.complete(fix)
+        self.file.write_text("fixed")
+        candidate2 = self.freeze()
+
+        audit2, qa2, style2 = (self.gate(role, candidate2, 2)
+                               for role in ("audit", "verify", "style"))
+        self.assign_gates(audit2, qa2, style2)
+        self.assertIn("resolve blocking findings", self.report(style2, "Standards: PASS", reject=True))
+        self.assertIn(style2["id"], [t["id"] for t in self.cli("status")["active"]])
+
+        passed = self.report(style2, "Standards: PASS", resolves={"naming": "Naming rule verified"})
+        self.assertIn(style2["id"], passed["done"])
+        self.assertEqual(passed["findings"]["naming"]["resolved_by"], style2["id"])
+        self.cli("finish", "feature", reject=True)
+        self.report(audit2, "Review: PASS")
+        self.cli("finish", "feature", reject=True)
+        self.report(qa2, "QA: PASS")
+        finished = self.cli("finish", "feature")
+        self.assertIsNone(finished["feature"])
+        self.assertEqual(finished["summary"]["outcome"], "completed")
+        self.assertTrue(self.cli("diagnose")["healthy"])
+
+    def test_custom_gate_exclusion_amend_and_idle_config_change(self):
+        self.cli("begin", "feature", "--lead", "lead", "--exclude-standards", " ", reject=True)
+        self.begin("--exclude-standards", "documentation only")
+        status = self.cli("status")
+        self.assertEqual(status["contract"]["gates"], {"review": "audit", "qa": "verify"})
+        self.assertEqual(status["contract"]["excluded"], {"standards": "documentation only"})
+        self.assertEqual(status["attempts"]["standards"], [])
+        self.assertEqual(self.cli("progress")["excluded"], {"standards": "documentation only"})
+
+        self.cli("approve", "feature", data=[
+            {"id": "sty", "role": "style", "objective": "Check style"}
+        ], reject=True)
+        self.cli("claim", "feature", data=[self.gate("style", "candidate")], reject=True)
+
+        amended = self.cli("amend", "feature", "--revision", "v2", "--reason", "Code added",
+                           "--include", "standards")
+        self.assertEqual(amended["contract"]["gates"]["standards"], "style")
+        self.assertEqual(amended["contract"]["excluded"], {})
+        self.assertIsNone(self.cli("retire", "feature", "--confirmed")["feature"])
+
+        self.project("gates", "--remove", "standards")
+        self.assertEqual(load_profile(self.root)["gates"], {"review": "audit", "qa": "verify"})
+        self.assertTrue(self.cli("diagnose")["healthy"])
+        self.cli("begin", "feature", "--lead", "lead", "--exclude-unknown", "reason", reject=True)

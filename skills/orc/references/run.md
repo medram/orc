@@ -38,7 +38,7 @@ If false, stop. Follow `herdr --help` and relevant group help. Use only the call
 3. Use one check list for workers and gates, assigning responsibilities: owners execute development checks and supply evidence; Reviewer inspects compliance, correctness and coverage without operating services; QA independently exercises behavior and edge cases. Explain each excluded default and require equivalent scoped evidence. Task-specific checks supersede card defaults, never safety rules or mandatory quality gates.
 4. Use focused read-only preflight for uncertain single-owner work, parallel owner preflights for cross-repository contracts, full design and integration preflight for complex changes or substantial UI. Skip only bounded, predictable single-owner work with no contract uncertainty or write contention. Record `Preflight skipped: <reason>` in the brief and checkpoint when enabled. Reserve an appropriate component subtree if exact files are unknown.
 
-Begin **before** planning a wave. Record every mandatory non-gate ID (`--require`, at least one), revision and applicable gates. Both configured gates apply by default. For genuinely inapplicable or unconfigured gates give `--exclude-review 'reason'` or `--exclude-qa 'reason'`; never use exclusions to bypass missing access. Writes reinstate configured review and require handoff.
+Begin **before** planning a wave. Record every mandatory non-gate ID (`--require`, at least one), revision and applicable gates. Every gate configured in `gates` applies by default. Give `--exclude-<gate> 'reason'` (for example `--exclude-review` or `--exclude-qa`) only for genuinely inapplicable gates; unconfigured built-in `review` and `qa` gates also require their explicit exclusion reason. Never use exclusions to bypass missing access. Writes reinstate configured review and require handoff. `amend --include <gate>` reinstates an excluded configured gate when there are no active claims.
 
 ```bash
 FEATURE=expiry-42
@@ -100,7 +100,7 @@ Brief each worker with:
 - Root, relevant guides/rules, standards card and applicable skill paths; read scope, exclusive writes or read-only, resources.
 - Only this worker's resolved knowledge topics: names, `when` conditions and absolute folder paths. Do not send the multi-worker catalog or other roles' topics. Have the worker consult relevant topics on demand before acting and report conflicts or inaccessible guidance. Topic access is for reading, not an assignment directory or write authority; it does not provide OS isolation.
 - Objective, Fixed contract, Owner-owned decisions, required/excluded checks with reasons and responsibilities, deliverable and evidence. Include any preflight skip reason.
-- For gates: exact `manifest.id`, the full `manifest` object and scope, setup, owner task IDs, prior finding IDs for recheck and required verdict. Keep initial conclusions independent.
+- For gates: exact `manifest.id`, the full `manifest` object and scope, setup, owner task IDs, prior finding IDs for recheck and the gate's exact required verdict tokens. Keep initial conclusions independent.
 
 Use direct peers only for immediate clarifications under [the worker protocol](peer.md). Delayed handoffs, decisions and blockers go through the lead. Do not retain finished claims just for contact.
 
@@ -132,7 +132,7 @@ owned freeze "$FEATURE" <<'JSON'
 JSON
 ```
 
-Inspect the returned HEADs and scoped index/worktree/untracked fingerprints. Give both gates the same contract, setup, **full `manifest` object (not just `manifest.id`)** and scope. Ask each gate to verify before and after checking that `manifest.id` equals `hashlib.sha256(json.dumps({k: manifest[k] for k in ("contract","scope","repositories")}, sort_keys=True, separators=(",",":"), allow_nan=False).encode()).hexdigest()`, each repository `head` equals `git rev-parse HEAD`, and every scoped file's bytes and executable bit match `repositories[name]` (`staged` digest and `unstaged`/`untracked` fingerprints). Use one configured assignment per required gate, fresh IDs each attempt, `candidate:manifest.id`. Dispatch in parallel when possible. Inspect actual evidence and stopped activity. Use exact identity including session if claimed; gate evidence is one line up to 4096 characters.
+Inspect the returned HEADs and scoped index/worktree/untracked fingerprints. Give all required gates the same contract, setup, **full `manifest` object (not just `manifest.id`)** and scope. Ask each gate to verify before and after checking that `manifest.id` equals `hashlib.sha256(json.dumps({k: manifest[k] for k in ("contract","scope","repositories")}, sort_keys=True, separators=(",",":"), allow_nan=False).encode()).hexdigest()`, each repository `head` equals `git rev-parse HEAD`, and every scoped file's bytes and executable bit match `repositories[name]` (`staged` digest and `unstaged`/`untracked` fingerprints). Use one configured assignment per required gate, fresh IDs each attempt, `candidate:manifest.id`. Dispatch in parallel when possible. Inspect actual evidence and stopped activity. Use exact identity including session if claimed; gate evidence is one line up to 4096 characters.
 
 Build report bodies with Python `json.dump` (substituting shell variables in Python, never unquoted heredocs) and pass them on stdin:
 
@@ -147,7 +147,7 @@ PY
 owned report "$FEATURE" review1 < /tmp/orc-report-review1.json
 ```
 
-Record exactly `Review: PASS`, `Review: CHANGES_REQUESTED`, `Review: BLOCKED`, `QA: PASS`, `QA: FAIL` or `QA: BLOCKED`. Reporting releases the gate; only passes enter `done`. For `BLOCKED` explain the obstacle, no findings. Confirm stopped activity before abandoning drifted checks.
+Record exact verdict tokens: `review` uses `Review: PASS`, `Review: CHANGES_REQUESTED`, `Review: BLOCKED`; `qa` uses `QA: PASS`, `QA: FAIL`, `QA: BLOCKED`; any other gate key uses `<Label>: PASS`, `<Label>: CHANGES_REQUESTED`, `<Label>: BLOCKED`, where `<Label>` capitalizes each `-` or `_` separated word of the key (so `standards` uses `Standards: PASS` / `Standards: CHANGES_REQUESTED` / `Standards: BLOCKED` and `security-review` uses `Security Review: ...`). Reporting releases the gate; only passes enter `done`. For `BLOCKED` explain the obstacle, no findings. Confirm stopped activity before abandoning drifted checks.
 
 For `CHANGES_REQUESTED` or `FAIL` include all still-open blockers, e.g. `"findings":[{"id":"zone","owner":"expiry","blocking":true,"summary":"Midnight uses server time"}]`. Keep original accepted owner ID, severity and finding ID. Collect gates first. Return corrections to original owners as new tasks with `"fixes":["zone"]` in approval and claim. Escalate user decisions immediately or after two unsuccessful corrections for the same blocker. A further correction claim needs user authorization (`--confirmed`). Repeated checks alone are not corrections.
 

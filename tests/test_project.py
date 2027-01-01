@@ -269,6 +269,74 @@ class ProjectTest(unittest.TestCase):
         )
         self.assertEqual(self.cli("gates", "--replace")["gates"], {})
 
+    def test_custom_gates_validate_roles_keys_and_preserve_yaml(self):
+        import acceptance
+
+        self.cli("init", "--name", "Atlas")
+        self.cli("add", "audit", "--template", "reviewer", "--purpose", "Review")
+        self.cli("add", "writer", "--template", "implementer", "--purpose", "Build")
+        self.cli("add", "style", "--template", "specialist", "--purpose", "Style")
+        self.cli("add", "helper", "--template", "specialist", "--purpose", "Write helper", "--write")
+        self.cli("gates", "--review", "audit")
+
+        preview = self.cli("gates", "--set", "standards=style", "--dry-run")
+        self.assertEqual(preview["gates"], {"review": "audit", "standards": "style"})
+        self.assertEqual(self.cli("validate")["gates"], {"review": "audit"})
+
+        profile = self.cli("gates", "--set", "standards=style")
+        self.assertEqual(profile["gates"], {"review": "audit", "standards": "style"})
+        text = self.registry.read_text()
+        self.assertIn("  standards: style\n", text)
+        self.assertIn("# To share topics", text)
+
+        for bad in (
+            ("gates", "--set", "security=writer"),
+            ("gates", "--set", "security=helper"),
+            ("gates", "--set", "security=missing"),
+            ("gates", "--set", "review=style"),
+            ("gates", "--set", "qa=audit"),
+            ("gates", "--set", "BadKey=style"),
+            ("gates", "--set", "../bad=style"),
+            ("gates", "--set", "standards"),
+            ("gates", "--set", "standards=style", "--set", "standards=style"),
+            ("gates", "--set", "other=style"),
+            ("gates", "--review", "audit", "--set", "review=audit"),
+            ("gates", "--set", "security=style", "--remove", "security"),
+            ("gates", "--remove", "Bad Key"),
+            ("gates", "--remove", "security", "--replace"),
+        ):
+            with self.subTest(bad=bad):
+                self.reject(*bad)
+
+        before = self.registry.read_bytes()
+        self.assertEqual(
+            self.cli("gates", "--remove", "standards", "--dry-run")["gates"], {"review": "audit"}
+        )
+        self.assertEqual(self.registry.read_bytes(), before)
+        self.assertEqual(self.cli("gates", "--remove", "standards")["gates"], {"review": "audit"})
+
+        self.assertEqual(
+            acceptance.verdicts("review"),
+            ("Review: PASS", "Review: CHANGES_REQUESTED", "Review: BLOCKED"),
+        )
+        self.assertEqual(
+            acceptance.verdicts("qa"), ("QA: PASS", "QA: FAIL", "QA: BLOCKED")
+        )
+        self.assertEqual(
+            acceptance.verdicts("standards"),
+            ("Standards: PASS", "Standards: CHANGES_REQUESTED", "Standards: BLOCKED"),
+        )
+        self.assertEqual(
+            acceptance.verdicts("security-review"),
+            ("Security Review: PASS", "Security Review: CHANGES_REQUESTED", "Security Review: BLOCKED"),
+        )
+
+        raw = self.registry.read_text()
+        self.registry.write_text(
+            raw.replace("  review: audit\n", "  review: audit\n  security: style\n  lint: style\n")
+        )
+        self.reject("validate")
+
     def test_gate_changes_require_known_idle_state(self):
         self.cli("init", "--name", "Idle")
         self.cli("add", "audit", "--template", "reviewer", "--purpose", "Check work")

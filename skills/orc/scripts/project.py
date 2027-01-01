@@ -30,6 +30,7 @@ KNOWLEDGE_EXAMPLE = """# To share topics, create the matching directories under 
 """
 TEMPLATES = ("implementer", "reviewer", "qa", "specialist")
 GATES = {"review": "reviewer", "qa": "qa"}
+GATE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 CARD_SECTIONS = {
     "Non-negotiables": "non_negotiables",
     "Required checks": "checks",
@@ -94,6 +95,12 @@ def pane_id(value):
     ):
         raise ValueError("expected a confirmed pane ID")
     return value
+
+
+def gate_key(name):
+    if not isinstance(name, str) or not GATE_NAME.fullmatch(name):
+        raise ValueError(f"Invalid gate name: {name!r}")
+    return name
 
 
 def _role_id(name):
@@ -218,9 +225,17 @@ def _validate(root, profile, creating=None):
             raise ValueError(f"{name}: duplicate role directory: {cwd}")
         directories.add(cwd)
 
+    gate_roles = []
     for gate, name in gates.items():
-        if gate not in GATES or not isinstance(name, str) or roles.get(name, {}).get("template") != GATES[gate]:
+        gate_key(gate)
+        required = GATES.get(gate)
+        if (not isinstance(name, str) or name not in roles
+                or (required is not None and roles[name]["template"] != required)
+                or roles[name]["write"]):
             raise ValueError(f"invalid gate or mismatched role: {gate}={name}")
+        gate_roles.append(name)
+    if len(set(gate_roles)) != len(gate_roles):
+        raise ValueError("gates must use distinct roles")
 
     _validate_knowledge(root, profile["knowledge"], roles)
 
@@ -719,14 +734,26 @@ def _run(root, args):
         elif args.command == "gates":
             current = profile["gates"]
             gates = {} if args.replace else dict(current)
+            assigned = {}
             for key in GATES:
                 role = getattr(args, key)
-                if key in args.remove:
-                    if role is not None:
-                        raise ValueError(f"cannot set and remove {key} together")
-                    gates.pop(key, None)
-                elif role is not None:
-                    gates[key] = role
+                if role is not None:
+                    assigned[key] = role
+            for item in args.set_gates:
+                key, sep, role = item.partition("=")
+                if not sep:
+                    raise ValueError(f"expected GATE=ROLE for --set: {item!r}")
+                gate_key(key)
+                _text(role, f"--set {key} role")
+                if key in assigned:
+                    raise ValueError(f"duplicate gate assignment: {key}")
+                assigned[key] = role
+            for key in args.remove:
+                gate_key(key)
+                if key in assigned:
+                    raise ValueError(f"cannot set and remove {key} together")
+                gates.pop(key, None)
+            gates.update(assigned)
             if gates != current:
                 if args.dry_run:
                     preview = {**profile, "gates": gates}
@@ -766,10 +793,14 @@ def main(argv=None):
     )
     for key in GATES:
         gates.add_argument(f"--{key}", metavar="ROLE")
+    gates.add_argument(
+        "--set", dest="set_gates", action="append", default=[], metavar="GATE=ROLE",
+        help="set or add a named gate mapped to a read-only role (repeatable)",
+    )
     mode = gates.add_mutually_exclusive_group()
     mode.add_argument(
-        "--remove", choices=GATES, action="append", default=[],
-        help="remove a gate explicitly (repeat to remove both)",
+        "--remove", action="append", default=[], metavar="GATE",
+        help="remove a named gate explicitly (repeatable)",
     )
     mode.add_argument(
         "--replace", action="store_true",

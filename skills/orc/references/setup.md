@@ -102,13 +102,18 @@ Export from an idle workspace with the standard launcher; use `--root ROOT` for 
 
 ## Choose gates and hand off
 
-`project gates` shows the profile. Updates preserve omitted gates. Select roles with the matching templates. Remove a selection explicitly with `--remove review` or `--remove qa` (repeatable); only `--replace` replaces the full mapping, clearing both if no selections are given. Never combine replacement and removal or set and remove the same gate. Show the validated `--dry-run` result before applying a destructive change. Actual changes require idle state.
+`project gates` shows the profile. Updates preserve omitted gates. `review` requires a `reviewer`-template role and `qa` requires a `qa`-template role (`--review ROLE`, `--qa ROLE`). Any additional named gate key (lowercase `[a-z][a-z0-9_-]{0,31}`) maps to a distinct registered read-only role (`write: false`) via `--set GATE=ROLE` (repeatable); two gates cannot share one role. Remove a selection explicitly with `--remove GATE` (repeatable, no-op if absent); only `--replace` replaces the full mapping, dropping omitted gates when no selections are given. Never combine `--replace` with `--remove`, duplicate assignments, or set and remove the same gate. Show the validated `--dry-run` result before applying a destructive change. Actual changes require idle state.
+
+Every configured gate applies at `begin` by default and must return its exact verdict tokens (see [Run](run.md#one-stable-candidate) for the label rule) against the frozen candidate before `finish`. Custom gates are not automatically reinstated by writes after an explicit `--exclude-<gate>` exclusion; use `amend --include <gate>` to add one back. Gate configuration changes `config.yaml` and therefore requires an idle feature window like any profile edit.
 
 ```bash
 project gates --review reviewer --qa qa --dry-run
 # After approval:
 project gates --review reviewer --qa qa
 project validate
+# Add an extra read-only gate alongside the built-ins:
+project gates --set security=security-auditor --dry-run
+project gates --set security=security-auditor
 ```
 
 Compare scope, permissions and gates to the approved plan. For a requested launch, follow the [managed Herdr guard](run.md) first. Inside Herdr, `"$ROOT/setup.sh"` starts just the lead in a new workspace; use `"$ROOT/setup.sh" --name orchestrator-2` if that is the verified free name. Do not start another lead for a running feature.

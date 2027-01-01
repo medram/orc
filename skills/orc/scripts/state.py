@@ -211,7 +211,7 @@ def update(args, profile, state, data):
         state.update(
             feature=args.feature, run=uuid4().hex, generation=1, lead=pane_id(args.lead),
             active=[], done=[], profile=digest(profile), contract=acceptance.contract(profile, args),
-            writes=[], manifest=None, round=0, drifted=False, attempts={k: [] for k in GATES},
+            writes=[], manifest=None, round=0, drifted=False, attempts={k: [] for k in acceptance.gate_names(profile)},
             delivery={}, findings={},
         )
         metrics.begin(state)
@@ -340,7 +340,19 @@ def execute(args, data):
         return state
 
 
+def _cli_gate_names():
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--root", required=True)
+    known, _ = pre.parse_known_args()
+    try:
+        profile = load_profile(Path(known.root).resolve(strict=True))
+    except (OSError, RuntimeError, ValueError):
+        return list(GATES)
+    return acceptance.gate_names(profile)
+
+
 def main():
+    gate_names = _cli_gate_names()
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--root", required=True, type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -363,10 +375,10 @@ def main():
             sub.add_argument("--revision", required=True)
             sub.add_argument("--require", action="append", required=cmd == "begin", default=[])
         if cmd == "begin":
-            for gate in GATES:
-                sub.add_argument(f"--exclude-{gate}", metavar="REASON")
+            for gate in gate_names:
+                sub.add_argument(f"--exclude-{gate}", dest=f"exclude_{gate}", metavar="REASON")
         if cmd == "amend":
-            sub.add_argument("--include", choices=GATES, action="append", default=[])
+            sub.add_argument("--include", choices=gate_names, action="append", default=[])
             sub.add_argument("--reason", required=True)
         if cmd in ("resume", "retire", "repair"):
             sub.add_argument("--confirmed", required=True, action="store_true")

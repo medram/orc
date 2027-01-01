@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 from candidate import capture, digest, verify
-from project import GATES, agent_name, pane_id
+from project import GATES, agent_name, gate_key, pane_id
 from wave import slug
 
 
@@ -12,6 +12,19 @@ VERDICTS = {
     "review": ("Review: PASS", "Review: CHANGES_REQUESTED", "Review: BLOCKED"),
     "qa": ("QA: PASS", "QA: FAIL", "QA: BLOCKED"),
 }
+
+
+def verdicts(gate):
+    if gate in VERDICTS:
+        return VERDICTS[gate]
+    label = " ".join(part.capitalize() for part in re.split(r"[-_]", gate) if part)
+    return (f"{label}: PASS", f"{label}: CHANGES_REQUESTED", f"{label}: BLOCKED")
+
+
+def gate_names(profile):
+    return list(dict.fromkeys((*GATES, *profile["gates"])))
+
+
 IDENTITY = ("id", "role", "name", "pane")
 
 
@@ -20,11 +33,16 @@ def text(value, limit=500):
 
 
 def contract(profile, args):
-    excluded = {gate: getattr(args, f"exclude_{gate}") for gate in GATES
-                if getattr(args, f"exclude_{gate}") is not None}
+    excluded = {}
+    for gate in gate_names(profile):
+        reason = getattr(args, f"exclude_{gate}", None)
+        if reason is not None:
+            excluded[gate] = reason
     gates = {key: role for key, role in profile["gates"].items() if key not in excluded}
-    if set(gates) | set(excluded) != set(GATES):
-        raise ValueError("unconfigured gates require explicit --exclude-review/--exclude-qa reasons")
+    missing = [gate for gate in gate_names(profile) if gate not in gates and gate not in excluded]
+    if missing:
+        flags = ", ".join(f"--exclude-{gate}" for gate in missing)
+        raise ValueError(f"unconfigured gates require explicit exclusion reasons: {flags}")
     result = dict(revision=args.revision, required=args.require, gates=gates, excluded=excluded)
     validate_contract(result)
     return result
@@ -37,12 +55,18 @@ def validate_contract(value):
     if not isinstance(required, list) or not required or len({slug(t) for t in required}) != len(required):
         raise ValueError("expected distinct required work IDs")
     gates, excluded = value.get("gates"), value.get("excluded")
-    if (not isinstance(gates, dict) or not isinstance(excluded, dict)
-            or set(gates) | set(excluded) != set(GATES) or gates.keys() & excluded.keys()
+    if not isinstance(gates, dict) or not isinstance(excluded, dict):
+        raise ValueError("expected a role or an exclusion reason for each gate")
+    for gate in (*gates, *excluded):
+        gate_key(gate)
+    if (not set(GATES) <= (gates.keys() | excluded.keys())
+            or gates.keys() & excluded.keys()
             or not all(text(reason) for reason in excluded.values())):
         raise ValueError("expected a role or an exclusion reason for each gate")
     for role in gates.values():
         agent_name(role)
+    if len(set(gates.values())) != len(gates):
+        raise ValueError("gate assignments must use distinct roles")
 
 
 def amend(state, profile, args):
@@ -75,8 +99,8 @@ def freeze(root, state, scope):
 
 
 def gate_for(profile, task):
-    template = profile["roles"].get(task["role"], {}).get("template")
-    return next((gate for gate, kind in GATES.items() if template == kind), None)
+    role = task["role"]
+    return next((gate for gate, assigned in profile["gates"].items() if assigned == role), None)
 
 
 def check_wave(root, profile, state, ready, *, claim):
@@ -116,7 +140,7 @@ def check_wave(root, profile, state, ready, *, claim):
 
 def _findings(state, gate, task, data):
     """Only the originating gate may close a finding. A recheck isn't a correction."""
-    passed, failed, blocked = VERDICTS[gate]
+    passed, failed, blocked = verdicts(gate)
     verdict = data["verdict"]
     rows, resolves = data.get("findings", []), data.get("resolves", {})
     if not isinstance(rows, list) or not isinstance(resolves, dict):
@@ -173,12 +197,12 @@ def report(root, state, gate, task, data):
     fields = ("name", "pane", "role", "session", "candidate")
     if data.get("id", task["id"]) != task["id"] or any(data.get(key) != task.get(key) for key in fields):
         raise ValueError("report does not match the assigned worker and candidate")
-    if data.get("verdict") not in VERDICTS[gate] or not text(data.get("evidence"), 4096):
+    if data.get("verdict") not in verdicts(gate) or not text(data.get("evidence"), 4096):
         raise ValueError(f"expected a {gate} verdict and a single-line evidence summary")
     verify(root, state)
     _findings(state, gate, task, data)
     attempt.update(verdict=data["verdict"], evidence=data["evidence"])
-    if attempt["verdict"] == VERDICTS[gate][0]:
+    if attempt["verdict"] == verdicts(gate)[0]:
         state["done"].append(task["id"])
     state["active"].remove(task)
 
@@ -194,8 +218,8 @@ def finish(root, state):
             rows = state["attempts"][gate]
             if (not rows or rows[-1]["round"] != state["round"]
                     or rows[-1]["candidate"] != candidate or rows[-1]["role"] != role
-                    or rows[-1].get("verdict") != VERDICTS[gate][0]):
-                raise ValueError(f"missing {VERDICTS[gate][0]} for the current candidate")
+                    or rows[-1].get("verdict") != verdicts(gate)[0]):
+                raise ValueError(f"missing {verdicts(gate)[0]} for the current candidate")
 
 
 def _hash(value):
@@ -219,7 +243,8 @@ def validate_records(state):
                 or manifest.get("id") != digest({k: v for k, v in manifest.items() if k != "id"})):
             raise ValueError("invalid candidate manifest")
     attempts = state.get("attempts")
-    if not isinstance(attempts, dict) or attempts.keys() != GATES.keys():
+    if (not isinstance(attempts, dict) or not set(GATES) <= attempts.keys()
+            or attempts.keys() != set(current["gates"]) | set(current["excluded"])):
         raise ValueError("invalid gate history")
     active = {t["id"]: t for t in state["active"]}
     required = set(current["required"])
@@ -242,9 +267,9 @@ def validate_records(state):
                 raise ValueError("inconsistent gate assignment")
             seen.add(key)
             if "verdict" in row or "evidence" in row:
-                if row.get("verdict") not in VERDICTS[gate] or not text(row.get("evidence"), 4096):
+                if row.get("verdict") not in verdicts(gate) or not text(row.get("evidence"), 4096):
                     raise ValueError("invalid recorded gate evidence")
-            if (key in state["done"]) != (row.get("verdict") == VERDICTS[gate][0]):
+            if (key in state["done"]) != (row.get("verdict") == verdicts(gate)[0]):
                 raise ValueError("inconsistent gate completion")
             if key in active:
                 if (index != len(rows) or "verdict" in row or row["round"] != state["round"]
@@ -276,8 +301,8 @@ def validate_records(state):
             row = reports.get(slug(issue.get(field)))
             if (not row or row[0] != issue.get("gate")
                     or (field == "source" and row[1]["candidate"] != issue.get("candidate"))
-                    or row[1]["verdict"] == VERDICTS[row[0]][2]
-                    or (field != "resolved_by" and issue["blocking"] and row[1]["verdict"] != VERDICTS[row[0]][1])):
+                    or row[1]["verdict"] == verdicts(row[0])[2]
+                    or (field != "resolved_by" and issue["blocking"] and row[1]["verdict"] != verdicts(row[0])[1])):
                 raise ValueError("finding does not match the recorded gate report")
     for task in active.values():
         fixes = task.get("fixes", [])

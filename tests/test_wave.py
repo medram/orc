@@ -234,6 +234,32 @@ class WaveTests(unittest.TestCase):
             self.plan(task("edit", writes=["app/form"]), active=[worker])["waiting"],
         )
 
+    def test_custom_gate_roles_require_candidate_and_stay_independent(self):
+        self.profile["roles"]["style"] = dict(
+            template="specialist", cwd="app", extra_dirs=[], write=False
+        )
+        self.profile["gates"]["standards"] = "style"
+        review = task("review", "audit", candidate="v1")
+        style = task("style", "style", candidate="v1")
+        qa = task("qa", "check", candidate="v1")
+        writer = task("edit", writes=["app/a"])
+
+        self.assertEqual(self.plan(review, style, qa, writer)["ready"], [review, style, qa])
+        self.assertIn("stable candidate", self.plan(writer, style)["waiting"]["style"])
+        self.assertIn("stable candidate", self.plan(style, writer)["waiting"]["edit"])
+        self.assertIn("stable candidate", self.plan(style, active=[writer])["waiting"]["style"])
+        self.assertIn(
+            "Different gate candidate",
+            self.plan(task("s2", "style", candidate="v2"), active=[style])["waiting"]["s2"],
+        )
+        for bad in (
+            task("no-candidate", "style"),
+            task("blank-candidate", "style", candidate=" "),
+            task("writes", "style", candidate="v1", writes=["app/b"]),
+        ):
+            with self.subTest(task=bad), self.assertRaises(ValueError):
+                self.plan(bad)
+
     def test_gates_share_a_frozen_candidate_not_a_writer(self):
         review = task("review", "audit", candidate="v1")
         qa = task("qa", "check", candidate="v1")
