@@ -22,9 +22,9 @@ class InstallTests(unittest.TestCase):
         (self.kit / "SKILL.md").write_text("skill")
         self.target = self.home / ".agents" / "skills" / "orc"
 
-    def install(self, *, conflict=False):
+    def install(self, *args, conflict=False):
         result = subprocess.run(
-            [sys.executable, "-I", self.script],
+            [sys.executable, "-I", self.script, *args],
             cwd=self.home,
             env={**os.environ, "HOME": str(self.home)},
             capture_output=True,
@@ -35,6 +35,28 @@ class InstallTests(unittest.TestCase):
             self.assertIn("install-orc:", result.stderr)
         else:
             self.assertEqual(result.returncode, 0, result.stderr)
+        return result
+
+    def test_check_is_read_only_and_describes_drift(self):
+        result = self.install("--check", conflict=True)
+        self.assertIn("Not installed", result.stderr)
+        self.assertFalse((self.home / ".agents").exists())
+        (self.kit / "helper").write_text("ignored contents")
+        self.install()
+        (self.target / "__pycache__").mkdir()
+        self.assertIn("In sync", self.install("--check").stdout)
+        (self.target / "helper").chmod(0o755)
+        (self.target / "SKILL.md").write_text("local")
+        (self.target / "notes").write_text("private")
+        (self.kit / "new").touch()
+        result = self.install("--check", conflict=True)
+        self.assertEqual(result.stderr.splitlines()[1:], [
+            "changed: SKILL.md", "changed: helper", "missing: new", "extra: notes",
+        ])
+        self.assertEqual((self.target / "SKILL.md").read_text(), "local")
+        self.assertFalse((self.target / "new").exists())
+        self.assertEqual((self.target / "notes").read_text(), "private")
+        self.assertEqual((self.target / "helper").stat().st_mode & 0o777, 0o755)
 
     def test_standalone_and_repeatable_after_use(self):
         scripts = self.kit / "scripts"
@@ -67,6 +89,38 @@ class InstallTests(unittest.TestCase):
         self.assertEqual((self.target / "notes").read_text(), "keep")
         self.assertFalse((self.target / "SKILL.md").exists())
 
+    def test_approved_update_requires_idle_and_keeps_the_exact_previous_tree(self):
+        source = Path(__file__).resolve().parents[1] / "skills/orc"
+        shutil.copytree(source, self.kit, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
+        root = self.home / "project"
+        root.mkdir()
+        subprocess.run([sys.executable, "-B", self.kit / "scripts/project.py", "--root", root,
+                        "init", "--name", "Demo"], stdout=subprocess.DEVNULL, check=True)
+        self.install()
+        local = self.target / "local"
+        local.write_text("keep local changes")
+        (self.target / "SKILL.md").write_text("operator-edited")
+        check = self.install("--check", conflict=True)
+        version = check.stderr.splitlines()[0].split("bundled: ")[1]
+        args = ("--root", str(root), "--update", version)
+        self.install("--root", str(root), "--update", "wrong", conflict=True)
+        runtime = root / "orchestrator/.orc/local"
+        runtime.mkdir(mode=0o700)
+        state = runtime / "state.json"
+        state.write_text('{"preferences":{"peers":false,"recovery":true},"feature":"running"}')
+        state.chmod(0o600)
+        self.assertIn("active feature", self.install(*args, conflict=True).stderr)
+        self.assertEqual(local.read_text(), "keep local changes")
+        state.unlink()
+        result = self.install(*args)
+        backup = Path(result.stdout.splitlines()[0].removeprefix("Backup: "))
+        self.assertEqual((backup / "local").read_text(), "keep local changes")
+        self.assertEqual((backup / "SKILL.md").read_text(), "operator-edited")
+        self.assertFalse(local.exists())
+        self.assertIn("In sync", self.install("--check").stdout)
+        self.assertIn("Already installed", self.install(*args).stdout)
+        self.assertEqual(list(backup.parent.parent.iterdir()), [backup.parent])
+
     def test_same_size_local_edit_is_not_overwritten(self):
         self.install()
         guide = self.target / "SKILL.md"
@@ -86,6 +140,7 @@ class InstallTests(unittest.TestCase):
             with self.subTest(link=link):
                 link.parent.mkdir(parents=True, exist_ok=True)
                 link.symlink_to(outside)
+                self.install("--check", conflict=True)
                 self.install(conflict=True)
                 self.assertTrue(link.is_symlink())
                 self.assertEqual(list(outside.iterdir()), [])

@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "skills" / "orc" / "scripts")
 )
-from wave import require_passes, select_wave
+from wave import select_wave
 
 
 def task(key, role="app", **fields):
@@ -63,6 +63,49 @@ class WaveTests(unittest.TestCase):
         self.assertIn("child", self.plan(child, active=[parent])["waiting"])
         self.assertEqual(self.plan(child, done=["parent"])["ready"], [child])
 
+    def test_readonly_preflight_waves_and_capacity(self):
+        preflight = task("preflight", writes=[])
+        neighbor = task("neighbor", writes=["shared/pkg"])
+        plan = self.plan(preflight, neighbor)
+        self.assertEqual(plan["ready"], [preflight, neighbor])
+        self.assertEqual(plan["waiting"], {})
+
+        # Claimed preflight consumes a worker slot without reserving write paths.
+        busy = task("busy", writes=["app/a"])
+        self.profile["max_workers"] = 2
+        plan = self.plan(task("next", writes=["app/b"]), active=[preflight, busy])
+        self.assertEqual(plan["ready"], [])
+        self.assertIn("Worker limit", plan["waiting"]["next"])
+        self.assertEqual(
+            self.plan(task("next", writes=["app/b"]), active=[preflight])["ready"][0][
+                "id"
+            ],
+            "next",
+        )
+
+    def test_preflight_gates_execution_and_owner_writes_conflict(self):
+        preflight = task("preflight")
+        execution = task("exec", needs=["preflight"], writes=["app/src"])
+        self.assertEqual(self.plan(preflight, execution)["ready"], [preflight])
+        self.assertIn(
+            "preflight", self.plan(execution, active=[preflight])["waiting"]["exec"]
+        )
+        plan = self.plan(
+            execution,
+            task("overlap", writes=["app/src/deep"]),
+            done=["preflight"],
+        )
+        self.assertEqual(plan["ready"], [execution])
+        self.assertEqual(plan["waiting"], {"overlap": "Overlapping write scope"})
+        self.assertEqual(
+            self.plan(
+                execution,
+                active=[task("live", writes=["app/src/file"])],
+                done=["preflight"],
+            )["waiting"],
+            {"exec": "Overlapping write scope"},
+        )
+
     def test_rejects_invalid_or_reused_ids(self):
         for key in ("", "two words", "../a", "running", "finished", "queued"):
             with self.subTest(key=key), self.assertRaises(ValueError):
@@ -72,6 +115,20 @@ class WaveTests(unittest.TestCase):
                     active=[task("running")],
                     done=["finished"],
                 )
+
+    def test_accepts_absolute_paths_inside_root_and_rejects_outside(self):
+        inside = str(self.root / "app" / "pkg")
+        plan = self.plan(task("abs", writes=[inside]))
+        self.assertEqual([t["id"] for t in plan["ready"]], ["abs"])
+        with self.assertRaises(ValueError):
+            self.plan(task("escape", writes=[str(self.root.parent / "outside")]))
+        # Overlap detection still works when one claim is absolute and one relative.
+        plan = self.plan(
+            task("relative", writes=["app/pkg/sub"]),
+            active=[task("running", writes=[inside])],
+        )
+        self.assertEqual(plan["ready"], [])
+        self.assertEqual(plan["waiting"]["relative"], "Overlapping write scope")
 
     def test_canonical_subtree_conflicts_in_both_directions(self):
         (self.root / "alias").symlink_to(self.root / "app")
@@ -87,6 +144,26 @@ class WaveTests(unittest.TestCase):
         self.assertEqual(plan["ready"], [shared])
         self.assertEqual(set(plan["waiting"]), {"same", "parent", "child"})
 
+    def test_dynamic_route_segments_are_literal_not_character_classes(self):
+        paths = ["[id]", "[a]", "[...slug]", "[[...slug]]", "i", "d"]
+        tasks = [task(str(i), writes=[f"app/{p}/page.tsx"]) for i, p in enumerate(paths)]
+        self.profile["max_workers"] = len(tasks)
+        self.assertEqual(self.plan(*tasks)["ready"], tasks)
+        (self.root / "alias").symlink_to(self.root / "app")
+        alias = task("alias", writes=["alias/[id]/page.tsx"])
+        self.assertEqual(self.plan(alias, active=[tasks[0]])["ready"], [])
+
+    def test_bad_claim_metadata_is_caught_at_plan_time(self):
+        for fields in (
+            {"name": "not a name"}, {"pane": "--current"}, {"pane": "bad pane"},
+            {"purpose": "a" * 501}, {"session": "a" * 201}, {"session": " "},
+            {"purpose": None}, {"session": "two\nlines"},
+        ):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                self.plan(task("invalid", **fields))
+        boundary = task("ok", purpose="a" * 500, session="a" * 200)
+        self.assertEqual(self.plan(boundary)["ready"], [boundary])
+
     def test_rejects_unsafe_or_unauthorized_claims(self):
         (self.root / "app/link").symlink_to(self.root / "private")
         for path in (
@@ -96,10 +173,14 @@ class WaveTests(unittest.TestCase):
             "/app",
             "app/*",
             "app/?",
-            "app/[a]",
+            "app/*/../file",
+            "app/file[ab].py",
+            "app/[!a]",
+            "app/[id",
+            "app/[id]/../../private",
         ):
             with self.subTest(path=path), self.assertRaises(ValueError):
-                self.plan(task("write", writes=[path], extra_dirs=["private"]))
+                self.plan(task("write", writes=[path]))
         for role in ("unknown", "reader", "audit", "check"):
             with self.subTest(role=role), self.assertRaises(ValueError):
                 self.plan(task("write", role, writes=["app/file"], candidate="v1"))
@@ -141,54 +222,3 @@ class WaveTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.plan(review | {"candidate": " "})
 
-    def test_each_applicable_gate_needs_its_own_exact_current_pass(self):
-        reports = {
-            "review": dict(
-                role="audit",
-                candidate="v1",
-                verdict="Review: PASS",
-                evidence="Reviewed diff",
-            ),
-            "qa": dict(
-                role="check",
-                candidate="v1",
-                verdict="QA: PASS",
-                evidence="Replayed checkout",
-            ),
-        }
-        result = dict(
-            implementation=True, behavior=True, candidate="v1", reports=reports
-        )
-        require_passes(self.profile, result)
-        for gate, flag in [("review", "implementation"), ("qa", "behavior")]:
-            remaining = {k: v for k, v in reports.items() if k != gate}
-            partial = result | {"reports": remaining}
-            with self.assertRaises(ValueError):
-                require_passes(self.profile, partial)
-            require_passes(self.profile, partial | {flag: False})
-            for change in (
-                {"role": "app"},
-                {"candidate": "old"},
-                {"verdict": "PASS"},
-                {"verdict": "FAIL"},
-                {"evidence": "  "},
-                {"evidence": True},
-            ):
-                invalid = remaining | {gate: reports[gate] | change}
-                with (
-                    self.subTest(gate=gate, change=change),
-                    self.assertRaises(ValueError),
-                ):
-                    require_passes(self.profile, result | {"reports": invalid})
-
-    def test_even_without_gate_roles_both_classifications_are_required(self):
-        self.profile["gates"] = {}
-        require_passes(self.profile, {"implementation": True, "behavior": True})
-        for result in (
-            {"implementation": False},
-            {"behavior": False},
-            {"implementation": 0, "behavior": False},
-            {"implementation": True, "behavior": "false"},
-        ):
-            with self.subTest(result=result), self.assertRaises(ValueError):
-                require_passes(self.profile, result)

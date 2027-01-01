@@ -4,12 +4,13 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
-from uuid import UUID
+from uuid import uuid4
 
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "skills" / "orc" / "scripts")
 )
 import launch
+from wave import select_wave
 
 
 class LaunchTests(unittest.TestCase):
@@ -21,6 +22,7 @@ class LaunchTests(unittest.TestCase):
             (self.root / path).mkdir()
         self.profile = {
             "name": "Example Project",
+            "max_workers": 2,
             "roles": {
                 "review": {"cwd": "review desk", "extra_dirs": ["client app", "api"]},
                 "client": {"cwd": "client app", "extra_dirs": []},
@@ -75,7 +77,8 @@ class LaunchTests(unittest.TestCase):
                 "--no-focus",
             ],
         )
-        first = launch.start_command("review-2", "w3:p9", extras)
+        requested = str(uuid4())
+        first = launch.start_command("review-2", "w3:p9", extras, requested)
         self.assertEqual(
             first[:9],
             [
@@ -90,10 +93,7 @@ class LaunchTests(unittest.TestCase):
                 "--session-id",
             ],
         )
-        self.assertEqual(UUID(first[9]).version, 4)
-        self.assertNotEqual(
-            first[9], launch.start_command("review-2", "w3:p9", extras)[9]
-        )
+        self.assertEqual(first[9], requested)
         self.assertEqual(
             first[10:],
             [
@@ -104,7 +104,7 @@ class LaunchTests(unittest.TestCase):
             ],
         )
         _, client = self.prepare("client", "client")
-        self.assertNotIn("--add-dir", launch.start_command("client", "w3:p8", client))
+        self.assertNotIn("--add-dir", launch.start_command("client", "w3:p8", client, str(uuid4())))
 
     def test_temporary_access_is_explicit(self):
         create, extras = self.prepare(
@@ -113,6 +113,44 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(create[5], str(self.root / "api"))
         self.assertEqual(extras, [str(self.root / "client app")])
         self.assertNotIn("specialist-data", self.profile["roles"])
+
+    def test_planned_specialist_scope_is_launchable(self):
+        task = dict(
+            id="render", role="specialist-3d", name="specialist-3d-2",
+            purpose="Inspect the viewer", cwd=str(self.root / "client app"),
+            extra_dirs=["./api"], writes=["client app/new/[id]/page.tsx"],
+        )
+        ready = select_wave(self.root, self.profile, [], [], [task])["ready"][0]
+        self.assertEqual((ready["cwd"], ready["extra_dirs"]), ("client app", ["api"]))
+        create, extras = self.prepare(
+            ready["name"], ready["role"], ready["cwd"], ready["extra_dirs"]
+        )
+        self.assertEqual(create[5], str(self.root / "client app"))
+        self.assertEqual(extras, [str(self.root / "api")])
+
+    def test_plan_and_launch_reject_the_same_invalid_worker_access(self):
+        (self.root / "file").touch()
+        (self.root / "alias").symlink_to(self.root / "api")
+        (self.root / "orchestrator/.orc/local").mkdir(parents=True)
+        for role, cwd, extra in (
+            ("specialist-", "api", []),
+            ("specialist-9" + "x" * 21, "api", []),
+            ("specialist-3d", None, []),
+            ("specialist-3d", "missing", []),
+            ("specialist-3d", "api", ["missing"]),
+            ("specialist-3d", "file", []),
+            ("specialist-3d", "api", ["alias"]),
+            ("specialist-3d", "api", ["orchestrator/.orc/local"]),
+            ("specialist-3d", "../", []),
+            ("client", "api", []),
+            ("client", None, ["api"]),
+        ):
+            with self.subTest(role=role, cwd=cwd, extra=extra):
+                task = dict(id="a", role=role, cwd=cwd, extra_dirs=extra, purpose="Test")
+                with self.assertRaises(ValueError):
+                    select_wave(self.root, self.profile, [], [], [task])
+                with self.assertRaises(ValueError):
+                    self.prepare("worker", role, cwd, extra)
 
     def test_invalid_or_unavailable_targets(self):
         (self.root / "escape").symlink_to(self.root.parent)
@@ -139,4 +177,4 @@ class LaunchTests(unittest.TestCase):
     def test_no_start_without_returned_pane(self):
         for pane in (None, "", " ", "--current"):
             with self.subTest(pane=pane), self.assertRaises(ValueError):
-                launch.start_command("lead", pane, [])
+                launch.start_command("lead", pane, [], str(uuid4()))

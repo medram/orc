@@ -1,20 +1,23 @@
-"""Plan one priority-ordered wave and check the lead's completion evidence."""
+"""Plan one priority-ordered wave against existing claims."""
 
 import re
 from pathlib import Path
 
-from project import within
+from project import agent_name, pane_id, within, worker_scope
+
+
+def slug(value):
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9_-]*", value
+    ):
+        raise ValueError(f"Invalid task ID: {value!r}")
+    return value
 
 
 def select_wave(
     root: Path, profile: dict, active: list[dict], done: list[str], pending: list[dict]
 ) -> dict:
-    def slug(value):
-        if not isinstance(value, str) or not re.fullmatch(
-            r"[A-Za-z0-9][A-Za-z0-9_-]*", value
-        ):
-            raise ValueError(f"Invalid task ID: {value!r}")
-        return value
+    root = root.resolve()
 
     def strings(task, key):
         values = task.get(key, [])
@@ -23,15 +26,6 @@ def select_wave(
         ):
             raise ValueError(f"{key} must be a list of nonblank strings")
         return values
-
-    def path(value):
-        if (
-            not isinstance(value, str)
-            or not value.strip()
-            or any(c in value for c in "*?[]")
-        ):
-            raise ValueError("Expected a literal project-relative path")
-        return within(root, value)
 
     if not all(isinstance(group, list) for group in (active, done, pending)):
         raise ValueError("Expected arrays for active, done and pending")
@@ -53,32 +47,31 @@ def select_wave(
                 raise ValueError(f"Task ID already used: {key}")
             seen.add(key)
             role = task.get("role")
-            if not isinstance(role, str):
-                raise ValueError(f"{key}: missing role")
+            scope = worker_scope(
+                root, profile, role, task.get("cwd"), strings(task, "extra_dirs")
+            )
             spec = profile["roles"].get(role)
-            claims = {path(value) for value in strings(task, "writes")}
-            scope = []
-            if spec is None:
-                if not re.fullmatch(r"specialist-[a-z0-9][a-z0-9_-]{0,20}", role):
-                    raise ValueError(f"{key}: unknown role {role}")
-                purpose = task.get("purpose")
-                if not running and (
-                    not isinstance(purpose, str) or not purpose.strip()
-                ):
-                    raise ValueError(f"{key}: specialist requires a purpose")
-                scope = [
-                    path(task.get("cwd")),
-                    *(path(d) for d in strings(task, "extra_dirs")),
-                ]
-                gate = False
-            else:
-                gate = spec["template"] in ("reviewer", "qa")
-                if claims:
-                    if gate or not spec["write"]:
-                        raise ValueError(f"{key}: {role} is read-only")
-                    scope = [
-                        within(root, d) for d in (spec["cwd"], *spec["extra_dirs"])
-                    ]
+            if spec is None and not running and "purpose" not in task:
+                raise ValueError(f"{key}: specialist requires a purpose")
+            if "name" in task:
+                agent_name(task["name"])
+            if "pane" in task:
+                pane_id(task["pane"])
+            for field, limit in (("purpose", 500), ("session", 200)):
+                if field in task:
+                    value = task[field]
+                    if (
+                        not isinstance(value, str)
+                        or not value.strip()
+                        or not value.isprintable()
+                        or len(value) > limit
+                    ):
+                        raise ValueError(f"{key}: invalid {field} (max {limit} characters)")
+
+            gate = spec is not None and spec["template"] in ("reviewer", "qa")
+            claims = [within(root, p, task=True) for p in strings(task, "writes")]
+            if claims and spec is not None and (gate or not spec["write"]):
+                raise ValueError(f"{key}: {role} is read-only")
             if any(not any(p.is_relative_to(d) for d in scope) for p in claims):
                 raise ValueError(f"{key}: write outside {role} scope")
             exclusive = set(strings(task, "resources"))
@@ -110,6 +103,16 @@ def select_wave(
                 if gate:
                     candidate = revision
                 if not running:
+                    if claims or spec is None:
+                        task = task.copy()
+                        if claims:
+                            task["writes"] = [p.relative_to(root).as_posix() for p in claims]
+                        if spec is None:
+                            task["cwd"] = scope[0].relative_to(root).as_posix()
+                            if "extra_dirs" in task:
+                                task["extra_dirs"] = [
+                                    p.relative_to(root).as_posix() for p in scope[1:]
+                                ]
                     ready.append(task)
                 continue
 
@@ -117,35 +120,3 @@ def select_wave(
                 raise ValueError(f"Invalid active claim {key}: {reason}")
             waiting[key] = reason
     return {"ready": ready, "waiting": waiting}
-
-
-def require_passes(profile: dict, result: dict) -> None:
-    if not isinstance(result, dict):
-        raise ValueError("Expected a completion object")
-    for flag, gate, verdict in (
-        ("implementation", "review", "Review: PASS"),
-        ("behavior", "qa", "QA: PASS"),
-    ):
-        if not isinstance(result.get(flag), bool):
-            raise ValueError(f"{flag} must be a boolean")
-        role = profile["gates"].get(gate)
-        if not role or not result[flag]:
-            continue
-        candidate = result.get("candidate")
-        if not isinstance(candidate, str) or not candidate.strip():
-            raise ValueError("Required gates need a nonblank candidate")
-        reports = result.get("reports")
-        report = reports.get(gate) if isinstance(reports, dict) else None
-        if (
-            not isinstance(report, dict)
-            or report.get("role") != role
-            or report.get("candidate") != candidate
-        ):
-            raise ValueError(f"Expected {gate} report from {role} for {candidate}")
-        evidence = report.get("evidence")
-        if (
-            report.get("verdict") != verdict
-            or not isinstance(evidence, str)
-            or not evidence.strip()
-        ):
-            raise ValueError(f"{gate} requires {verdict} with evidence")

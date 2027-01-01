@@ -1,6 +1,6 @@
 ---
 name: orc
-description: Coordinate OMP agents through Herdr. Use when asked to set up a project orchestrator, adopt or create a worker role, delegate a feature across agents, bring in a one-off specialist, coordinate review and QA, toggle peer communication or recovery, or resume interrupted orchestration. Also use when the project's lead guide directs you here.
+description: Coordinate OMP agents through Herdr. Use when asked to set up a project orchestrator, adopt or create a worker role, delegate a feature across agents (including with domain standards, ownership boundaries or preflight), bring in a one-off specialist, coordinate review and QA, toggle peer communication or recovery, or resume interrupted orchestration. Also use when the project's lead guide directs you here.
 ---
 
 # Orc
@@ -8,9 +8,11 @@ description: Coordinate OMP agents through Herdr. Use when asked to set up a pro
 Read only the relevant workflow (e.g. `skill://orc/references/run.md`):
 
 - **“Set up orchestration here” / “add a permanent agent”** → [Setup and roles](references/setup.md). Never initialize or register a role as a side effect of delegation.
-- **Lead a feature, get temporary expertise, change preferences, recover or retire a run** → [Run](references/run.md). Start with status, not a new session.
+- **Lead a feature, get temporary expertise, change preferences, recover or retire a run** → [Run](references/run.md). Start with status and progress, not a new session. Approve pending work when recovery is on. Keep the run ID and generation; reconcile uncertain deliveries, never replay them. Require recorded handoffs and gate evidence against the frozen candidate.
 - **Received a worker assignment** → [Peer brief](references/peer.md) only. Use the assignment's live roster, not another run's.
 - **Explicitly requested disposable Herdr exercise** → [Live check](references/live-check.md). Not part of routine setup.
+
+Use scoped role context. The lead owns the Fixed contract; workers own internal design.
 
 Use Python 3.10+ and the installed directory `KIT="$HOME/.agents/skills/orc"`. `ROOT` is the verified absolute project workspace containing `orchestrator/`, **not** the lead's cwd. For an existing project derive it from the resolved lead guide's directory and read that guide and `RULES.md` first. All project paths in profiles and tasks are relative to `ROOT`.
 
